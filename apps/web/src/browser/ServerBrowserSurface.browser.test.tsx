@@ -51,7 +51,13 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function renderSurface(
+  controller: PreviewStreamControl["controller"],
+  gestures?: {
+    readonly onPinchZoom?: (direction: 1 | -1) => void;
+    readonly onSwipeNavigate?: (delta: -1 | 1) => void;
+  },
+) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -63,6 +69,8 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
         tabId="tab-copy"
         visible
         followSize={false}
+        {...(gestures?.onPinchZoom ? { onPinchZoom: gestures.onPinchZoom } : {})}
+        {...(gestures?.onSwipeNavigate ? { onSwipeNavigate: gestures.onSwipeNavigate } : {})}
         className="flex-1"
       />,
       { container },
@@ -540,5 +548,141 @@ describe("ServerBrowserSurface frame cap", () => {
     ];
     expect(second.maxWidth).toBeGreaterThan(first.maxWidth);
     expect(second.maxHeight).toBeGreaterThan(first.maxHeight);
+  });
+});
+
+describe("ServerBrowserSurface pinch and swipe gestures", () => {
+  async function paintFrame(canvas: HTMLCanvasElement) {
+    canvas.width = 400;
+    canvas.height = 300;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      mocks.painted?.();
+      handlers.onViewport({ width: 400, height: 300 });
+    });
+    mocks.sent.length = 0;
+    const rect = canvas.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }
+
+  const wheelInputs = () => mocks.sent.filter((input) => input.type === "wheel");
+
+  const dispatchWheel = (
+    canvas: HTMLCanvasElement,
+    center: { x: number; y: number },
+    init: WheelEventInit,
+  ) =>
+    canvas.dispatchEvent(
+      new WheelEvent("wheel", {
+        bubbles: true,
+        cancelable: true,
+        clientX: center.x,
+        clientY: center.y,
+        ...init,
+      }),
+    );
+
+  function touchPointer(canvas: HTMLCanvasElement, type: string, x: number, y: number) {
+    canvas.dispatchEvent(
+      new PointerEvent(type, {
+        pointerId: 7,
+        pointerType: "touch",
+        isPrimary: true,
+        buttons: type === "pointerup" ? 0 : 1,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+      }),
+    );
+  }
+
+  it("turns ctrl+wheel pinch into zoom steps and keeps plain wheel scrolling", async () => {
+    setup();
+    const onPinchZoom = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onPinchZoom });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    dispatchWheel(canvas, center, { ctrlKey: true, deltaY: -60 });
+    dispatchWheel(canvas, center, { ctrlKey: true, deltaY: -40 });
+    dispatchWheel(canvas, center, { ctrlKey: true, deltaY: 110 });
+    expect(onPinchZoom.mock.calls).toEqual([[1], [1], [-1], [-1]]);
+    expect(wheelInputs()).toEqual([]);
+
+    dispatchWheel(canvas, center, { deltaY: 120 });
+    await vi.waitFor(() => expect(wheelInputs().length).toBeGreaterThan(0));
+    expect(onPinchZoom.mock.calls).toEqual([[1], [1], [-1], [-1]]);
+  });
+
+  it("navigates forward once for a strong horizontal wheel swipe", async () => {
+    setup();
+    const onSwipeNavigate = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onSwipeNavigate });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    for (let index = 0; index < 4; index += 1) dispatchWheel(canvas, center, { deltaX: 60 });
+    expect(onSwipeNavigate.mock.calls).toEqual([[1]]);
+  });
+
+  it("navigates back once for a strong reverse horizontal wheel swipe", async () => {
+    setup();
+    const onSwipeNavigate = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onSwipeNavigate });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    for (let index = 0; index < 3; index += 1) dispatchWheel(canvas, center, { deltaX: -60 });
+    expect(onSwipeNavigate.mock.calls).toHaveLength(1);
+    expect(onSwipeNavigate.mock.calls[0]?.[0]).toBe(-1);
+  });
+
+  it("leaves vertical wheel scrolling alone", async () => {
+    setup();
+    const onSwipeNavigate = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onSwipeNavigate });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    for (let index = 0; index < 3; index += 1) {
+      dispatchWheel(canvas, center, { deltaX: 10, deltaY: 80 });
+    }
+    expect(onSwipeNavigate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(wheelInputs().length).toBeGreaterThan(0));
+  });
+
+  it("navigates once for a fast horizontal touch swipe and swallows the pan", async () => {
+    setup();
+    const onSwipeNavigate = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onSwipeNavigate });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    touchPointer(canvas, "pointerdown", center.x, center.y);
+    touchPointer(canvas, "pointermove", center.x + 60, center.y);
+    expect(onSwipeNavigate).not.toHaveBeenCalled();
+    touchPointer(canvas, "pointermove", center.x + 170, center.y);
+    touchPointer(canvas, "pointermove", center.x + 230, center.y);
+    touchPointer(canvas, "pointerup", center.x + 230, center.y);
+
+    expect(onSwipeNavigate.mock.calls).toEqual([[1]]);
+    expect(wheelInputs()).toEqual([]);
+    expect(mocks.sent.filter((input) => input.type === "mouse")).toEqual([]);
+  });
+
+  it("still pans for a vertical touch drag", async () => {
+    setup();
+    const onSwipeNavigate = vi.fn();
+    const { screen, canvas } = await renderSurface("you", { onSwipeNavigate });
+    await using _screen = screen;
+    const center = await paintFrame(canvas);
+
+    touchPointer(canvas, "pointerdown", center.x, center.y);
+    touchPointer(canvas, "pointermove", center.x, center.y + 40);
+    touchPointer(canvas, "pointermove", center.x, center.y + 90);
+    touchPointer(canvas, "pointerup", center.x, center.y + 90);
+
+    expect(onSwipeNavigate).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(wheelInputs().length).toBeGreaterThan(0));
   });
 });

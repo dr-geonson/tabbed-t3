@@ -76,6 +76,17 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
+// Trackpad pinch arrives as ctrl+wheel: accumulate it into discrete zoom steps
+// while the gesture keeps moving, and start a fresh accumulation after a pause.
+const PINCH_ZOOM_STEP_PX = 48;
+const PINCH_GESTURE_GAP_MS = 200;
+// A deliberate two-finger horizontal swipe accumulates fast, dominant deltaX;
+// ordinary horizontal scrolling stays below the trigger or the dominance ratio.
+const WHEEL_SWIPE_TRIGGER_PX = 140;
+const WHEEL_SWIPE_DOMINANCE = 3;
+const WHEEL_SWIPE_GESTURE_GAP_MS = 180;
+const TOUCH_SWIPE_TRIGGER_PX = 160;
+const TOUCH_SWIPE_MAX_MS = 450;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
@@ -100,9 +111,20 @@ interface TouchGesture {
   readonly pointerId: number;
   readonly startX: number;
   readonly startY: number;
+  readonly startedAt: number;
   lastX: number;
   lastY: number;
   panning: boolean;
+  /** A horizontal-dominant drag is being held back in case it becomes a swipe. */
+  holdingSwipe: boolean;
+  swipeTriggered: boolean;
+}
+
+interface WheelSwipeGesture {
+  sumX: number;
+  sumY: number;
+  lastTime: number;
+  triggered: boolean;
 }
 
 interface TouchProbe {
@@ -202,6 +224,10 @@ export function ServerBrowserSurface(props: {
   readonly controlPosition?: "top" | "bottom";
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
+  /** Pinch gestures (ctrl+wheel) step the tab zoom instead of reaching the page. */
+  readonly onPinchZoom?: (direction: 1 | -1) => void;
+  /** Strong horizontal swipes navigate the tab history instead of scrolling the page. */
+  readonly onSwipeNavigate?: (delta: -1 | 1) => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
   readonly onPopup?: (tabId: string) => void;
@@ -218,6 +244,8 @@ export function ServerBrowserSurface(props: {
     controlPosition = "top",
     onFirstFrame,
     onNoFrames,
+    onPinchZoom,
+    onSwipeNavigate,
     onViewport,
     onControl,
     onPopup,
@@ -290,6 +318,8 @@ export function ServerBrowserSurface(props: {
     count: number;
   } | null>(null);
   const touchRef = useRef<TouchGesture | null>(null);
+  const pinchGestureRef = useRef<{ sum: number; lastTime: number } | null>(null);
+  const wheelSwipeRef = useRef<WheelSwipeGesture | null>(null);
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const downloadReady = useEffectEvent((download: PreviewStreamDownload) =>
@@ -331,6 +361,7 @@ export function ServerBrowserSurface(props: {
     lastMousePointRef.current = null;
     lastClickRef.current = null;
     touchRef.current = probeRef.current = lastProbeRef.current = null;
+    pinchGestureRef.current = wheelSwipeRef.current = null;
     pressedKeysRef.current.clear();
     keySentRef.current = false;
     if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
@@ -689,11 +720,62 @@ export function ServerBrowserSurface(props: {
           : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
             ? (viewportRef.current?.height ?? 0)
             : 1;
-      queueWheel(point, event.deltaX * unit, event.deltaY * unit, previewStreamModifiers(event));
+      const deltaX = event.deltaX * unit;
+      const deltaY = event.deltaY * unit;
+      // Trackpad pinch zooms the tab in steps instead of reaching the page.
+      if ((event.ctrlKey || event.metaKey) && onPinchZoom) {
+        const pinch =
+          pinchGestureRef.current &&
+          event.timeStamp - pinchGestureRef.current.lastTime <= PINCH_GESTURE_GAP_MS
+            ? pinchGestureRef.current
+            : { sum: 0, lastTime: event.timeStamp };
+        pinch.sum += deltaY;
+        pinch.lastTime = event.timeStamp;
+        pinchGestureRef.current = pinch;
+        while (pinch.sum <= -PINCH_ZOOM_STEP_PX) {
+          onPinchZoom(1);
+          pinch.sum += PINCH_ZOOM_STEP_PX;
+        }
+        while (pinch.sum >= PINCH_ZOOM_STEP_PX) {
+          onPinchZoom(-1);
+          pinch.sum -= PINCH_ZOOM_STEP_PX;
+        }
+        return;
+      }
+      // A strong horizontal swipe navigates history once per gesture; the rest of
+      // the gesture is swallowed so the page does not also scroll sideways.
+      if (
+        onSwipeNavigate &&
+        event.buttons === 0 &&
+        !event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        const gesture =
+          wheelSwipeRef.current &&
+          event.timeStamp - wheelSwipeRef.current.lastTime <= WHEEL_SWIPE_GESTURE_GAP_MS
+            ? wheelSwipeRef.current
+            : { sumX: 0, sumY: 0, lastTime: event.timeStamp, triggered: false };
+        gesture.sumX += deltaX;
+        gesture.sumY += deltaY;
+        gesture.lastTime = event.timeStamp;
+        wheelSwipeRef.current = gesture;
+        if (gesture.triggered) return;
+        if (
+          Math.abs(gesture.sumX) >= WHEEL_SWIPE_TRIGGER_PX &&
+          Math.abs(gesture.sumX) > Math.abs(gesture.sumY) * WHEEL_SWIPE_DOMINANCE
+        ) {
+          gesture.triggered = true;
+          onSwipeNavigate(gesture.sumX > 0 ? 1 : -1);
+          return;
+        }
+      }
+      queueWheel(point, deltaX, deltaY, previewStreamModifiers(event));
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, [pagePoint, queueWheel]);
+  }, [onPinchZoom, onSwipeNavigate, pagePoint, queueWheel]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
   useEffect(
@@ -722,9 +804,12 @@ export function ServerBrowserSurface(props: {
           pointerId,
           startX: clientX,
           startY: clientY,
+          startedAt: event.timeStamp,
           lastX: clientX,
           lastY: clientY,
           panning: false,
+          holdingSwipe: false,
+          swipeTriggered: false,
         };
         const last = lastProbeRef.current;
         const reusable =
@@ -746,11 +831,35 @@ export function ServerBrowserSurface(props: {
       }
       if (!touch || touch.pointerId !== pointerId) return;
       if (type === "pointermove") {
-        if (
-          !touch.panning &&
-          Math.hypot(clientX - touch.startX, clientY - touch.startY) < TAP_SLOP_PX
-        )
+        const totalDx = clientX - touch.startX;
+        const totalDy = clientY - touch.startY;
+        if (touch.swipeTriggered) {
+          touch.lastX = clientX;
+          touch.lastY = clientY;
           return;
+        }
+        if (!touch.panning && Math.hypot(totalDx, totalDy) < TAP_SLOP_PX) return;
+        if (!touch.panning && onSwipeNavigate) {
+          // Hold a fast horizontal-dominant drag back from panning until it either
+          // crosses the swipe trigger or resolves into an ordinary pan.
+          const horizontal = Math.abs(totalDx) > Math.abs(totalDy) * 2;
+          const quick = event.timeStamp - touch.startedAt <= TOUCH_SWIPE_MAX_MS;
+          if (horizontal && Math.abs(totalDx) >= TAP_SLOP_PX && quick) {
+            if (Math.abs(totalDx) >= TOUCH_SWIPE_TRIGGER_PX) {
+              touch.swipeTriggered = true;
+              onSwipeNavigate(totalDx > 0 ? 1 : -1);
+              return;
+            }
+            touch.holdingSwipe = true;
+            return;
+          }
+        }
+        if (!touch.panning && touch.holdingSwipe) {
+          // The held drag resolved into a pan; rebase so it does not jump.
+          touch.holdingSwipe = false;
+          touch.lastX = clientX;
+          touch.lastY = clientY;
+        }
         touch.panning = true;
         if (point)
           queueWheel(
@@ -765,7 +874,7 @@ export function ServerBrowserSurface(props: {
       }
       touchRef.current = null;
       const probe = probeRef.current;
-      if (touch.panning) {
+      if (touch.panning || touch.holdingSwipe || touch.swipeTriggered) {
         probeRef.current = null;
         return;
       }

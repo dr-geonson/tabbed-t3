@@ -1115,6 +1115,8 @@ export function PreviewView({
                     : null
                 }
                 visible={visible}
+                onPinchZoom={(direction) => stepServerZoom(direction)}
+                onSwipeNavigate={(delta) => serverSurfaceRef.current?.history(delta)}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
                 onControl={(control) =>
