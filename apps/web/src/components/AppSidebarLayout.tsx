@@ -43,6 +43,7 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import { RecentThreadSwitcher } from "./recentThreads/RecentThreadSwitcher";
 import ThreadSidebar from "./Sidebar";
+import { WorkspaceTabBar } from "./WorkspaceTabBar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -463,11 +464,25 @@ export function AppSidebarLayout({
     subscribeToWindowFullscreen,
     readWindowFullscreen,
   );
+  const workspaceTabsHeight = showSidebar
+    ? isMacosDesktop && !isWindowFullscreen
+      ? "40px"
+      : "38px"
+    : "0px";
   const windowControlsInsetStyle = (
-    isMacosDesktop && !isWindowFullscreen
+    !showSidebar && isMacosDesktop && !isWindowFullscreen
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
+  const workspaceShellStyle = {
+    "--workspace-tabs-height": workspaceTabsHeight,
+    ...(showSidebar
+      ? {
+          "--workspace-controls-top":
+            "calc(var(--workspace-tabs-height) + env(titlebar-area-y, 0px))",
+        }
+      : {}),
+  } as CSSProperties;
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
@@ -476,46 +491,58 @@ export function AppSidebarLayout({
 
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
-      <SidebarProvider
-        className="h-dvh! min-h-0!"
-        data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
-        data-window-fullscreen={isWindowFullscreen ? "" : undefined}
-        storageKey="chat_thread_sidebar_open"
-        style={sidebarProviderStyle}
+      <div
+        className="flex h-dvh min-h-0 w-full flex-col overflow-hidden"
+        data-has-workspace-tabs={showSidebar ? "true" : undefined}
+        style={workspaceShellStyle}
       >
         {showSidebar ? (
-          <>
-            <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
-            <Sidebar
-              side="left"
-              collapsible="offcanvas"
-              data-app-sidebar=""
-              {...sidebarArea}
-              role="navigation"
-              aria-label={gt`Threads`}
-              resizable={{
-                collapseOnResize: true,
-                maxWidth: sidebarMaximumWidth,
-                minWidth: sidebarMinimumWidth,
-                shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
-                  nextWidth <= currentWidth ||
-                  wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
-                storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
-                onResize: setSidebarWidth,
-              }}
-              style={windowControlsInsetStyle}
-            >
-              <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
-            </Sidebar>
-          </>
+          <WorkspaceTabBar
+            isMacosDesktop={isMacosDesktop}
+            isWindowFullscreen={isWindowFullscreen}
+          />
         ) : null}
-        {children}
-        <BackgroundThreadAnnouncer />
-        <RecentThreadSwitcher />
-        <SidebarControl showSidebar={showSidebar} />
-        {isElectron ? <HistorySwipeNavigation /> : null}
-      </SidebarProvider>
+        <SidebarProvider
+          className="h-full! min-h-0! flex-1!"
+          data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+          data-window-fullscreen={isWindowFullscreen ? "" : undefined}
+          storageKey="chat_thread_sidebar_open"
+          style={sidebarProviderStyle}
+        >
+          {showSidebar ? (
+            <>
+              <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
+              <Sidebar
+                side="left"
+                collapsible="offcanvas"
+                data-app-sidebar=""
+                {...sidebarArea}
+                role="navigation"
+                aria-label={gt`Threads`}
+                resizable={{
+                  collapseOnResize: true,
+                  maxWidth: sidebarMaximumWidth,
+                  minWidth: sidebarMinimumWidth,
+                  shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
+                    nextWidth <= currentWidth ||
+                    wrapper.clientWidth - nextWidth >= THREAD_MAIN_CONTENT_MIN_WIDTH,
+                  storageKey: THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
+                  onResize: setSidebarWidth,
+                }}
+                style={windowControlsInsetStyle}
+              >
+                <ThreadSidebar routeReveal={sidebarRouteReveal} />
+                <SidebarRail onDoubleClick={resetSidebarWidth} />
+              </Sidebar>
+            </>
+          ) : null}
+          {children}
+          <BackgroundThreadAnnouncer />
+          <RecentThreadSwitcher />
+          <SidebarControl showSidebar={showSidebar} />
+          {isElectron ? <HistorySwipeNavigation /> : null}
+        </SidebarProvider>
+      </div>
     </PanelAnimationSuppressionProvider>
   );
 }

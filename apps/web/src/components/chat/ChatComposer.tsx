@@ -318,6 +318,7 @@ import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
+import { nextComposerModel } from "./composerModelCycle";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import {
@@ -447,6 +448,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   replyToResponse: (response: ResponseContextRecord) => boolean;
   openModelPicker: () => void;
+  cycleProviderModel: (cycle: "model" | "provider") => boolean;
   stepReasoningEffort: (direction: 1 | -1) => void;
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
@@ -4391,6 +4393,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
+  const cycleProviderModel = useStableCallback((cycle: "model" | "provider") => {
+    if (
+      !canOperateThread ||
+      !activeThread ||
+      isSendBusy ||
+      projectSelectionRequired ||
+      providerCatalogPending ||
+      pendingUserInputs.length > 0 ||
+      isEditingQueuedMessage ||
+      multipleModelSelections !== null
+    ) {
+      return false;
+    }
+    const next = nextComposerModel({
+      cycle,
+      currentInstanceId: selectedInstanceId,
+      currentModel: selectedModelForPickerWithCustomFallback,
+      entries: providerInstanceEntries,
+      lockedProvider,
+      lockedContinuationGroupKey,
+      getModelOptions: (entry) => getAppModelOptionsForInstance(settings, entry),
+      getModelDisabledReason,
+    });
+    if (!next) return false;
+    onProviderModelSelect(next.instanceId, next.model, { focusComposer: false });
+    return true;
+  });
+
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
@@ -4491,6 +4521,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return true;
       },
       openModelPicker: openModelPickerStable,
+      cycleProviderModel,
       stepReasoningEffort: (direction) => {
         if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
           return;
@@ -4734,6 +4765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,
+      cycleProviderModel,
       readComposerSnapshotStable,
       resetComposerTrigger,
       setComposerTrigger,

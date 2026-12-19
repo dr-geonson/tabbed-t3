@@ -4,7 +4,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { act, render, stubGlobal } from "../../test/render";
-import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
+import {
+  SidebarFooter,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 
 vi.mock(import("../state/server"), async (original) => {
@@ -122,4 +128,28 @@ it("disables macOS window dragging in native fullscreen and restores it on exit"
   expect(region()).not.toBe("drag");
   await act(() => setFullscreen(false));
   expect(region()).toBe("drag");
+});
+
+it("keeps bottom composer controls inside the viewport below WorkspaceTabBar", async () => {
+  await page.viewport(1280, 800);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using screen = await render(
+    <AppSidebarLayout>
+      <SidebarInset className="h-svh min-h-0 overflow-hidden md:h-dvh">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1" />
+          <div data-testid="composer-usage-strip" className="h-7 shrink-0">
+            Context 42k / 200k
+          </div>
+        </div>
+      </SidebarInset>
+    </AppSidebarLayout>,
+  );
+
+  const tabBar = screen.container.querySelector<HTMLElement>("[data-workspace-tab-bar]")!;
+  const usageStrip = screen.container.querySelector<HTMLElement>(
+    '[data-testid="composer-usage-strip"]',
+  )!;
+  expect(tabBar.getBoundingClientRect().height).toBeGreaterThan(0);
+  expect(usageStrip.getBoundingClientRect().bottom).toBeLessThanOrEqual(800);
 });

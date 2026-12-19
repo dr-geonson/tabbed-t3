@@ -190,6 +190,21 @@ describe("composer menu arrows", () => {
     expect(nudgeComposerMenuHighlight).toHaveBeenCalledWith("ArrowDown");
   });
 
+  it("moves the highlight on Cmd+N and Cmd+P (including non-Latin IME keys)", () => {
+    const { onKey, nudgeComposerMenuHighlight } = setupOpenMenu();
+    expect(onKey("n", { ...keyEvent("n", false), metaKey: true, code: "KeyN" })).toBe(true);
+    expect(nudgeComposerMenuHighlight).toHaveBeenNthCalledWith(1, "ArrowDown");
+
+    expect(onKey("p", { ...keyEvent("p", false), metaKey: true, code: "KeyP" })).toBe(true);
+    expect(nudgeComposerMenuHighlight).toHaveBeenNthCalledWith(2, "ArrowUp");
+
+    expect(onKey("ㅜ", { ...keyEvent("ㅜ", false), metaKey: true, code: "KeyN" })).toBe(true);
+    expect(nudgeComposerMenuHighlight).toHaveBeenNthCalledWith(3, "ArrowDown");
+
+    expect(onKey("ㅔ", { ...keyEvent("ㅔ", false), metaKey: true, code: "KeyP" })).toBe(true);
+    expect(nudgeComposerMenuHighlight).toHaveBeenNthCalledWith(4, "ArrowUp");
+  });
+
   it.each(["ctrlKey", "altKey", "metaKey"] as const)(
     "leaves a %s arrow to the editor",
     (modifier) => {

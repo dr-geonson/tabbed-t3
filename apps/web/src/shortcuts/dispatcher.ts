@@ -1,8 +1,9 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 
+import { cmdMenuNavigationArrow, dispatchSyntheticArrowKey } from "../lib/menuNavigationKey";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
-import { eventDocument } from "../lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow } from "../lib/ownerWindow";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -72,7 +73,7 @@ export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
 }
 
 export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
+  return isElementOfAnyWindow(target) && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
@@ -124,8 +125,32 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent, view: 
   return false;
 }
 
+// Route only keys inside an open picker. Its own arrow handler owns disabled rows,
+// scrolling and selection, including in nested menus and thread pop-outs.
+const SELECTION_TARGET_SELECTOR = [
+  '[role="combobox"][aria-expanded="true"]',
+  '[data-open][role="menu"]',
+  '[data-open][data-slot="select-popup"]',
+  '[data-open][data-slot="combobox-popup"]',
+  '[data-open][data-slot="autocomplete-popup"]',
+  '[data-context-menu="true"]',
+  "[data-model-picker-sidebar]",
+  "[data-effort-row]",
+].join(",");
+
+function redirectPopupCmdMenuNavigation(event: KeyboardEvent, view: Window): boolean {
+  if (event.defaultPrevented || !isElementOfAnyWindow(event.target)) return false;
+  const arrowKey = cmdMenuNavigationArrow(event);
+  if (arrowKey === null || !event.target.closest(SELECTION_TARGET_SELECTOR)) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  dispatchSyntheticArrowKey(event.target, arrowKey, view);
+  return true;
+}
+
 function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
   if (isInsideKeybindingCapture(event.target)) return;
+  if (redirectPopupCmdMenuNavigation(event, view)) return;
   runScopes(captureScopes, event, view);
 }
 

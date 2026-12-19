@@ -130,6 +130,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { useWorkspaceTabStore } from "../workspaceTabStore";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -1416,6 +1417,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
+              { id: "open-in-tab", label: gt`Open in tab` },
               { id: "new-thread", label: gt`New thread` },
               { id: "copy-path", label: gt`Copy path` },
               ...(canPinProject(group)
@@ -1433,6 +1435,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
+          case "open-in-tab":
+            useWorkspaceTabStore.getState().openProjectTab(group.projectKey);
+            return;
           case "new-thread":
             startThreadInProjectFolder(group);
             return;

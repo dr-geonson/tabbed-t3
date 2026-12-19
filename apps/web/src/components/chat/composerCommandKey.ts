@@ -17,6 +17,7 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
+import { cmdMenuNavigationArrow } from "../../lib/menuNavigationKey";
 import { promptSuggestionToAccept } from "./usePromptSuggestion";
 import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
@@ -256,11 +257,13 @@ export function composerCommandKeyHandler(input: {
       return applyListEdit(event, listOutdentForTab);
     }
     // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const menuNavArrow = cmdMenuNavigationArrow(event);
     const trigger =
       !isLiteralPendingAnswer &&
       (key === "Escape" ||
         key === "ArrowDown" ||
         key === "ArrowUp" ||
+        menuNavArrow !== null ||
         key === "Enter" ||
         key === "Tab" ||
         key === "ArrowRight")
@@ -285,6 +288,12 @@ export function composerCommandKeyHandler(input: {
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
+      if (menuNavArrow !== null) {
+        if (currentItems.length > 0) {
+          nudgeComposerMenuHighlight(menuNavArrow);
+        }
+        return true;
+      }
       if (
         (key === "ArrowDown" || key === "ArrowUp") &&
         currentItems.length > 0 &&

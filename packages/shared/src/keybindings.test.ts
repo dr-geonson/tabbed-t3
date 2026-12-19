@@ -295,16 +295,17 @@ describe("extractKeybindingOverrides", () => {
   });
 
   it("falls back to the full list when re-merging would reorder rules matched by one event across distinct keys", () => {
-    const reorderedNavigationBack = mergeWithDefaultKeybindings(
+    const reorderedThreadPrevious = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+ü", command: "script.build.run" },
-        { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+        { key: "mod+[", command: "thread.previous", when: "!terminalFocus" },
+        { key: "ctrl+shift+tab", command: "thread.previous", when: "isDesktop" },
       ]),
     );
-    const extractedNavigationBack = extractKeybindingOverrides(reorderedNavigationBack);
-    expect(extractedNavigationBack).toBe(reorderedNavigationBack);
-    const mergedNavigationBack = mergeWithDefaultKeybindings(extractedNavigationBack);
-    expect(mergedNavigationBack).toEqual(reorderedNavigationBack);
+    const extractedThreadPrevious = extractKeybindingOverrides(reorderedThreadPrevious);
+    expect(extractedThreadPrevious).toBe(reorderedThreadPrevious);
+    const mergedThreadPrevious = mergeWithDefaultKeybindings(extractedThreadPrevious);
+    expect(mergedThreadPrevious).toEqual(reorderedThreadPrevious);
 
     const germanBracketEvent = {
       key: "ü",
@@ -315,10 +316,10 @@ describe("extractKeybindingOverrides", () => {
       altKey: false,
     };
     expect(
-      mergedNavigationBack
+      mergedThreadPrevious
         .filter((rule) => matchesKeybindingShortcut(germanBracketEvent, rule.shortcut, "MacIntel"))
         .map((rule) => rule.command),
-    ).toEqual(["script.build.run", "navigation.back"]);
+    ).toEqual(["script.build.run", "thread.previous"]);
 
     const reorderedUsageDay = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([

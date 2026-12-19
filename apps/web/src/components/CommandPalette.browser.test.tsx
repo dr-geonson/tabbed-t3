@@ -4,9 +4,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
-import { useCommandPaletteStore } from "../commandPaletteStore";
+import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
+import { registerCommands } from "../shortcuts/dispatcher";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
@@ -145,6 +146,44 @@ describe("CommandPalette open intents", () => {
     await page.getByRole("option", { name: /Acme/ }).first().click();
 
     await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/parent"));
+  });
+
+  it("moves past the default project on the first Cmd+N and waits for Enter", async () => {
+    using stack = new DisposableStack();
+    stack.defer(registerCommands({}));
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    setup({ projects: [makeProject("server"), makeProject("lima")] });
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ open: "new-thread-in" });
+    const first = page.getByRole("option", { name: /server/ });
+    const next = page.getByRole("option", { name: /lima/ });
+    await expect.element(first).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Meta>}n{/Meta}");
+    await expect.element(next).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Meta>}p{/Meta}");
+    await expect.element(first).toHaveAttribute("data-active", "true");
+    expect(entities.handleNewThread).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Meta>}n{/Meta}{Enter}");
+    await vi.waitFor(() =>
+      expect(entities.handleNewThread).toHaveBeenCalledWith({
+        environmentId: EnvironmentId.make("local"),
+        projectId: ProjectId.make("lima"),
+      }),
+    );
+  });
+
+  it("starts theme navigation on the default row and moves one row per Cmd+N or Cmd+P", async () => {
+    using stack = new DisposableStack();
+    stack.defer(registerCommands({}));
+    setup();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    dispatchCommandPalette({ _tag: "OpenChangeTheme" });
+    const options = page.getByRole("option");
+    await expect.element(options.nth(0)).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Meta>}n{/Meta}");
+    await expect.element(options.nth(1)).toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Meta>}p{/Meta}");
+    await expect.element(options.nth(0)).toHaveAttribute("data-active", "true");
   });
 
   it("numbers filtered New thread in... rows from 1 and jumps to them", async () => {

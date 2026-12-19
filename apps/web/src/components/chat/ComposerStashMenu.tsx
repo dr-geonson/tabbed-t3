@@ -7,6 +7,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 
 import { RelativeTime } from "../RelativeTime";
 import type { MessageResolver } from "~/i18n/messages";
+import { cmdMenuNavigationArrow } from "~/lib/menuNavigationKey";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
@@ -167,13 +168,20 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     ) {
       return;
     }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const arrowKey =
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.ctrlKey
+        ? event.key
+        : cmdMenuNavigationArrow(event);
+    if (arrowKey !== null) {
       if (entries.length === 0) return;
-      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
       event.preventDefault();
       event.stopPropagation();
       const currentIndex = entries.findIndex((entry) => entry.id === highlightedEntry?.id);
-      const offset = event.key === "ArrowDown" ? 1 : -1;
+      const offset = arrowKey === "ArrowDown" ? 1 : -1;
       const normalizedIndex = currentIndex >= 0 ? currentIndex : offset === 1 ? -1 : 0;
       const nextIndex = (normalizedIndex + offset + entries.length) % entries.length;
       setHighlightedId(entries[nextIndex]?.id ?? null);

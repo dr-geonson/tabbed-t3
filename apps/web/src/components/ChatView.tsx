@@ -85,6 +85,7 @@ import {
   invalidatePendingSubmit,
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
+import { useComposerUsageMonitor } from "./chat/ComposerUsageMonitor";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
@@ -3172,6 +3173,33 @@ export default function ChatView(props: ChatViewProps) {
     messages,
   );
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  // The composer can switch providers before the next send changes the running thread.
+  const monitorSelection =
+    supportsProviderSwitchingViaHandoff && pendingHandoffSelectionUsable
+      ? pendingHandoffSelection
+      : null;
+  const monitor = useComposerUsageMonitor({
+    enabled:
+      isServerThread &&
+      !embedded &&
+      !showProviderSubagentBar &&
+      !isDraftHeroState &&
+      !queuedRunEdit.isEditing &&
+      !usageLimitsBanner,
+    threadKey: routeThreadKey,
+    environmentId,
+    providers: providerStatuses,
+    sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+    instanceId: monitorSelection?.instanceId ?? activeProviderInstanceId,
+    model: monitorSelection?.model ?? activeUsageModel,
+    usage: activeContextWindow,
+    compactDisabled,
+    onCompact: () => composerRef.current?.compactContext(),
+    onChooseModel:
+      canOperateThread && !isSendBusy && !activePendingApproval && !activePendingUserInput
+        ? () => composerRef.current?.openModelPicker()
+        : undefined,
+  });
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3227,7 +3255,8 @@ export default function ChatView(props: ChatViewProps) {
       deriveProviderExtensionStatuses(serverProjection),
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
-    const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
+    const limitsItem = usageLimitsBanner ?? monitor.banner;
+    const usageLimitsItems = limitsItem === null ? [] : [limitsItem];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
     const freshSessionItems =
@@ -4439,7 +4468,9 @@ export default function ChatView(props: ChatViewProps) {
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
-                      <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                      <ComposerSurface.Shell
+                        contextRow={showComposerContextStrip || monitor.trigger !== null}
+                      >
                         <ComposerSurface.Host
                           inert={queuedRunEdit.isSaving}
                           aria-busy={queuedRunEdit.isSaving}
@@ -4648,7 +4679,7 @@ export default function ChatView(props: ChatViewProps) {
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                             className="relative z-0"
                           >
-                            {showComposerContextStrip && (
+                            {showComposerContextStrip ? (
                               <div className="pointer-events-auto">
                                 <BranchToolbar
                                   forceNewWorktree={multipleModelSelections !== null}
@@ -4692,7 +4723,7 @@ export default function ChatView(props: ChatViewProps) {
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
                                   {...(isServerThread
-                                    ? {}
+                                    ? { trailing: monitor.trigger }
                                     : {
                                         trailing: (
                                           <ComposerContextPermissions
@@ -4714,7 +4745,11 @@ export default function ChatView(props: ChatViewProps) {
                                       })}
                                 />
                               </div>
-                            )}
+                            ) : monitor.trigger ? (
+                              <ComposerSurface.ContextStrip className="pointer-events-auto">
+                                {monitor.trigger}
+                              </ComposerSurface.ContextStrip>
+                            ) : null}
                           </div>
                         </div>
                       </ComposerSurface.Shell>

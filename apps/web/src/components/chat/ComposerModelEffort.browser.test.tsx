@@ -13,6 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
@@ -151,20 +152,41 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
   medium.focus();
   expect(popoutWindow.document.activeElement).toBe(medium);
 
-  const press = (key: string) =>
+  using stack = new DisposableStack();
+  stack.defer(registerCommands({}, { view: popoutWindow }));
+  const press = (key: string, metaKey = false) =>
     act(async () => {
       const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
       popoutWindow.document.activeElement?.dispatchEvent(
-        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+        new PopoutKeyboardEvent("keydown", { key, metaKey, bubbles: true, cancelable: true }),
       );
     });
 
   await press("ArrowDown");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
 
-  await press("ArrowDown");
+  await press("n", true);
   expect(popoutWindow.document.activeElement?.textContent).toContain("Session Mode");
 
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("High");
+});
+
+it("moves focus between effort rows and within a nested option menu with Cmd+N/P", async () => {
+  using stack = new DisposableStack();
+  stack.defer(registerCommands({}));
+  await using screen = await render(<Column />, { router: false });
+  await userEvent.tab();
+  await expect.element(screen.getByRole("radio", { name: "Medium" })).toHaveFocus();
+  await userEvent.keyboard("{Meta>}n{/Meta}");
+  await expect.element(screen.getByRole("radio", { name: "High" })).toHaveFocus();
+  await expect
+    .element(screen.getByRole("radio", { name: "Medium" }))
+    .toHaveAttribute("aria-checked", "true");
+  await userEvent.keyboard("{Meta>}nn{/Meta}{ArrowRight}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toHaveFocus();
+  await userEvent.keyboard("{Meta>}n{/Meta}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Fast" })).toHaveFocus();
+  await userEvent.keyboard("{Meta>}p{/Meta}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Standard" })).toHaveFocus();
 });

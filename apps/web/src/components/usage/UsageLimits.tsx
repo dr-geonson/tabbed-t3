@@ -19,9 +19,9 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
+import { Clock3Icon, GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
@@ -169,7 +169,7 @@ function WindowBar({
           role="img"
           aria-label={summary}
           tabIndex={0}
-          className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          className="relative h-6 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background @max-sm/limits:order-last @max-sm/limits:col-span-full"
         />
       }
       label={
@@ -221,6 +221,14 @@ function WindowBar({
   );
 }
 
+function fiveHourResetAt(window: ServerProviderUsageWindow, now: number) {
+  return window.windowDurationMins === 5 * 60 &&
+    window.resetsAt &&
+    Date.parse(window.resetsAt) > now
+    ? window.resetsAt
+    : null;
+}
+
 export function LimitWindows({
   driver,
   accentColor,
@@ -236,24 +244,33 @@ export function LimitWindows({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
   const m = useMessages();
   return (
     <div
       className={
         compact
-          ? "grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
+          ? "@container/limits grid grid-cols-[minmax(0,9rem)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-0.5"
           : "grid grid-cols-[11rem_minmax(0,1fr)_7rem] gap-x-4 gap-y-1"
       }
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now, m);
+        const reset = compact && fiveHourResetAt(window, now);
+        const resetsIn = formatResetsIn(window, now, m, reset ? "in" : "full");
         return (
-          <Fragment key={window.id}>
-            <span className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="truncate text-muted-foreground">{window.label}</span>
-              <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
+          <div
+            key={window.id}
+            className={
+              compact
+                ? "col-span-full grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 @sm/limits:contents"
+                : "contents"
+            }
+          >
+            <span className="flex min-w-0 items-center gap-2 text-xs @max-sm/limits:flex-col @max-sm/limits:items-start @max-sm/limits:gap-0">
+              <span className="max-w-full truncate text-muted-foreground">{window.label}</span>
+              <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums @max-sm/limits:ms-0">
                 {showUsed
                   ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
                   : gt`${{ remaining: remainingPercent(window) }}% left`}
@@ -262,9 +279,25 @@ export function LimitWindows({
             <WindowBar color={color} window={window} now={now} />
             <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
               {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              {reset ? (
+                <span className="ms-auto flex flex-col items-end @lg/limits:flex-row @lg/limits:items-center @lg/limits:gap-1.5">
+                  <time
+                    dateTime={reset}
+                    className="inline-flex items-center gap-1 font-medium text-foreground"
+                  >
+                    <Clock3Icon aria-hidden className="size-3 text-muted-foreground" />
+                    {gt`Resets ${{ resetsAt: formatUpcomingTimestamp(reset, timestampFormat, now, undefined, m) }}`}
+                  </time>
+                  <span aria-hidden className="hidden @lg/limits:inline">
+                    ·
+                  </span>
+                  <span>{resetsIn}</span>
+                </span>
+              ) : (
+                <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+              )}
             </span>
-          </Fragment>
+          </div>
         );
       })}
     </div>

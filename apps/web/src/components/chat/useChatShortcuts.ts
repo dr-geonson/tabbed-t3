@@ -11,6 +11,8 @@ import {
 } from "../../keybindings";
 import { isEditableFocused } from "../../lib/editableFocus";
 import { eventDocument, isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { surfaceShortcutKey } from "../../lib/surfaceShortcutKey";
+import { isMacPlatform } from "../../lib/utils";
 import { isTerminalCloseConfirmPending } from "../../lib/terminalCloseConfirm";
 import {
   preventRepeatedTerminalCloseShortcut,
@@ -205,6 +207,40 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.stopPropagation();
     return true;
   };
+  // Keep these local to the custom frontend: the installed server validates command IDs.
+  const handleModelCycleShortcut = (event: KeyboardEvent) => {
+    const isMac = isMacPlatform(view.navigator.platform);
+    const hasPrimaryMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (
+      !hasPrimaryMod ||
+      !event.shiftKey ||
+      event.altKey ||
+      event.repeat ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229
+    ) {
+      return false;
+    }
+    const key = surfaceShortcutKey(event);
+    if (key !== "m" && key !== "p") return false;
+    const context = input.getShortcutContext(event.target);
+    if (
+      context.terminalFocus ||
+      context.previewFocus ||
+      context.modelPickerOpen ||
+      (context.editableFocus && !context.composerFocus) ||
+      eventDocument(event).querySelector(OPEN_LAYER)
+    ) {
+      return false;
+    }
+    if (!input.composerRef.current?.cycleProviderModel?.(key === "m" ? "model" : "provider")) {
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (isElementOfAnyWindow(event.target) && event.target.closest("[data-keybinding-capture]")) {
       return;
@@ -223,6 +259,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (!input.enabled || isCommandPaletteOpen(view)) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     if (!inSideChatPane && handleFindShortcut(event)) return;
+    if (!inSideChatPane && handleModelCycleShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
     if (event.defaultPrevented && terminalFocusOwner === null) return;
     let cachedShortcutContext: ReturnType<ChatShortcutsInput["getShortcutContext"]> | undefined;
@@ -320,6 +357,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     if (handleFindShortcut(event)) return;
+    if (handleModelCycleShortcut(event)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
         SIDE_CHAT_OWN_COMMANDS.has(candidate) || COMPOSER_SHORTCUT_COMMANDS.has(candidate),

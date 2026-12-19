@@ -169,8 +169,16 @@ const DEFAULT_BINDINGS = compile([
   { shortcut: modShortcut("o", { shiftKey: true }), command: "chat.new" },
   { shortcut: modShortcut("n", { shiftKey: true }), command: "chat.newLocal" },
   { shortcut: modShortcut("o"), command: "editor.openFavorite" },
-  { shortcut: modShortcut("[", { shiftKey: true }), command: "thread.previous" },
-  { shortcut: modShortcut("]", { shiftKey: true }), command: "thread.next" },
+  {
+    shortcut: modShortcut("["),
+    command: "thread.previous",
+    whenAst: whenNot(whenIdentifier("terminalFocus")),
+  },
+  {
+    shortcut: modShortcut("]"),
+    command: "thread.next",
+    whenAst: whenNot(whenIdentifier("terminalFocus")),
+  },
   {
     shortcut: modShortcut("c", { shiftKey: true }),
     command: "thread.copyReference",
@@ -323,10 +331,10 @@ describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
 
   // With Shift held off macOS the same JIS keys report "{" and "}"; Brazilian ABNT2 uses these codes too.
   it.each([
-    ["MacIntel", "[", "BracketRight", true, "thread.previous"],
-    ["MacIntel", "[", "BracketRight", false, "navigation.back"],
-    ["Win32", "{", "BracketRight", true, "thread.previous"],
-    ["Linux x86_64", "}", "Backslash", true, "thread.next"],
+    ["MacIntel", "[", "BracketRight", true, null],
+    ["MacIntel", "[", "BracketRight", false, "thread.previous"],
+    ["Win32", "{", "BracketRight", true, null],
+    ["MacIntel", "]", "Backslash", false, "thread.next"],
   ] as const)(
     "resolves %s Mod+%s at %s (Shift: %s) to %s",
     (platform, key, code, shiftKey, command) => {

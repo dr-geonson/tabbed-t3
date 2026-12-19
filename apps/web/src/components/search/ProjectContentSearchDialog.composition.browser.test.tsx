@@ -5,7 +5,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { ProjectContentSearchDialog } from "./ProjectContentSearchDialog";
 
 const threadRef = {
@@ -90,4 +92,26 @@ it("counts every match of a file, not only the rendered ones", async () => {
   } finally {
     search.matches = matches;
   }
+});
+
+it("navigates search hits with Cmd+N and Cmd+P without firing global shortcuts", async () => {
+  using stack = new DisposableStack();
+  const globalKey = vi.fn((_event: KeyboardEvent) => false as const);
+  stack.defer(registerCommands({}, { capture: true, onKeyDown: globalKey }));
+  using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
+  await using _screen = await render(
+    <CommandDialog open>
+      <CommandDialogPopup aria-label="Project search">
+        <ProjectContentSearchDialog onOpenChange={vi.fn()} />
+      </CommandDialogPopup>
+    </CommandDialog>,
+  );
+  await page.getByRole("combobox").fill("計画");
+  await userEvent.keyboard("{Meta>}nnp{/Meta}");
+  expect(
+    globalKey.mock.calls.some(([key]) => key.metaKey && (key.key === "n" || key.key === "p")),
+  ).toBe(false);
+  expect(openFile).not.toHaveBeenCalled();
+  await userEvent.keyboard("{Enter}");
+  expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "b.ts", 2);
 });
