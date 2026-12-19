@@ -18,6 +18,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
+import { createGuestWheelGestureState, guestWheelGestureActions } from "./GuestGestures.ts";
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
 import {
   addStrokePoint,
@@ -41,6 +42,7 @@ import {
   ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
+  GESTURE_ACTION_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
@@ -97,6 +99,38 @@ ipcRenderer.on(
       recordingCursor = null;
     }
   },
+);
+// Trackpad pinch arrives as ctrl+wheel and two-finger swipes as horizontal
+// wheel deltas; judge them here in the renderer, where those DOM events are
+// guaranteed, and report discrete zoom/history actions to the host.
+const guestGestureState = createGuestWheelGestureState();
+window.addEventListener(
+  "wheel",
+  (event) => {
+    const unit =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE
+        ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? window.innerHeight
+          : 1;
+    const result = guestWheelGestureActions(
+      guestGestureState,
+      {
+        deltaX: event.deltaX * unit,
+        deltaY: event.deltaY * unit,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        shiftKey: event.shiftKey,
+        altKey: event.altKey,
+      },
+      Date.now(),
+    );
+    if (!result.consume) return;
+    event.preventDefault();
+    event.stopPropagation();
+    for (const action of result.actions) ipcRenderer.send(GESTURE_ACTION_CHANNEL, action);
+  },
+  { passive: false, capture: true },
 );
 ipcRenderer.on(RECORDING_CONTROLLER_CHANNEL, (_event, controller: unknown, point: unknown) => {
   const humanPoint =

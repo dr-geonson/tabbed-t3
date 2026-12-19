@@ -4,6 +4,7 @@ import { expect, it, vi } from "vite-plus/test";
 import {
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
+  GESTURE_ACTION_CHANNEL,
   START_PICK_CHANNEL,
 } from "./GuestProtocol.ts";
 import "./PickPreload.ts";
@@ -340,4 +341,27 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   ]);
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
+});
+
+it("reports pinch and swipe wheel gestures to the host and consumes pinches", () => {
+  ipcSend.calls.length = 0;
+  const pinch = new WheelEvent("wheel", {
+    deltaY: -60,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  window.dispatchEvent(pinch);
+  expect(pinch.defaultPrevented).toBe(true);
+  expect(ipcSend.calls.filter(([channel]) => channel === GESTURE_ACTION_CHANNEL)).toEqual([
+    [GESTURE_ACTION_CHANNEL, { type: "zoom", direction: "in" }],
+  ]);
+
+  ipcSend.calls.length = 0;
+  for (let index = 0; index < 3; index += 1) {
+    window.dispatchEvent(new WheelEvent("wheel", { deltaX: 60, bubbles: true, cancelable: true }));
+  }
+  expect(ipcSend.calls.filter(([channel]) => channel === GESTURE_ACTION_CHANNEL)).toEqual([
+    [GESTURE_ACTION_CHANNEL, { type: "history", delta: 1 }],
+  ]);
 });

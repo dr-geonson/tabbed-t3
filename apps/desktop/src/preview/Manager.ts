@@ -85,6 +85,7 @@ import {
   ANNOTATION_THEME_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
+  GESTURE_ACTION_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
@@ -94,6 +95,7 @@ import {
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
+import { decodeGuestGestureAction } from "./GuestGestures.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
@@ -136,15 +138,6 @@ const ZOOM_LEVELS: ReadonlyArray<number> = [
 
 const DEFAULT_ZOOM_FACTOR = 1.0;
 const ZOOM_EPSILON = 0.001;
-// Trackpad pinch arrives as ctrl+wheel: accumulate it into discrete zoom steps
-// while the gesture keeps moving, and start a fresh accumulation after a pause.
-const PINCH_ZOOM_STEP_PX = 48;
-const PINCH_GESTURE_GAP_MS = 200;
-// A deliberate two-finger horizontal swipe accumulates fast, dominant deltaX;
-// ordinary horizontal scrolling stays below the trigger or the dominance ratio.
-const WHEEL_SWIPE_TRIGGER_PX = 140;
-const WHEEL_SWIPE_DOMINANCE = 3;
-const WHEEL_SWIPE_GESTURE_GAP_MS = 180;
 const RECORDING_ARM_GRACE_MS = 10_000;
 const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
 const PICTURE_IN_PICTURE_JPEG_QUALITY = 80;
@@ -1634,83 +1627,31 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
       runFork(handleHumanInput(rawSignal));
     };
-    let pinchSum = 0;
-    let pinchLastTime = 0;
-    let swipeSumX = 0;
-    let swipeSumY = 0;
-    let swipeLastTime = 0;
-    let swipeTriggered = false;
-    // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
-    const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
-      if (mouse.type === "mouseWheel") {
-        // oxlint-disable-next-line effecttsgo/global-date -- Synchronous before-mouse-event handler; wheel gestures must be timed outside any Effect runtime.
-        const now = Date.now();
-        const wheel = mouse as Electron.MouseWheelInputEvent;
-        const deltaX = wheel.deltaX ?? 0;
-        const deltaY = wheel.deltaY ?? 0;
-        const modifiers = mouse.modifiers ?? [];
-        // Trackpad pinch zooms the tab in steps instead of reaching the page.
-        if (
-          modifiers.some(
-            (modifier) =>
-              modifier === "control" ||
-              modifier === "ctrl" ||
-              modifier === "meta" ||
-              modifier === "command" ||
-              modifier === "cmd",
-          )
-        ) {
-          event.preventDefault();
-          pinchSum = now - pinchLastTime <= PINCH_GESTURE_GAP_MS ? pinchSum + deltaY : deltaY;
-          pinchLastTime = now;
-          const direction = pinchSum < 0 ? "in" : "out";
-          const steps = Math.floor(Math.abs(pinchSum) / PINCH_ZOOM_STEP_PX);
-          if (steps === 0) return;
-          pinchSum -= Math.sign(pinchSum) * steps * PINCH_ZOOM_STEP_PX;
-          runFork(
-            Effect.forEach(
-              Array.from({ length: steps }, () => direction),
-              (step) => applyZoom(tabId, (current) => nextZoomLevel(current, step)),
-              { discard: true },
-            ).pipe(Effect.ignore),
-          );
-          return;
-        }
-        // A strong horizontal swipe navigates history once per gesture; the rest of
-        // the gesture is swallowed so the page does not also scroll sideways.
-        if (!modifiers.includes("shift") && !modifiers.includes("alt")) {
-          if (now - swipeLastTime > WHEEL_SWIPE_GESTURE_GAP_MS) {
-            swipeSumX = 0;
-            swipeSumY = 0;
-            swipeTriggered = false;
-          }
-          swipeSumX += deltaX;
-          swipeSumY += deltaY;
-          swipeLastTime = now;
-          if (swipeTriggered) {
-            event.preventDefault();
-            return;
-          }
-          if (
-            Math.abs(swipeSumX) >= WHEEL_SWIPE_TRIGGER_PX &&
-            Math.abs(swipeSumX) > Math.abs(swipeSumY) * WHEEL_SWIPE_DOMINANCE
-          ) {
-            swipeTriggered = true;
-            event.preventDefault();
-            const forward = swipeSumX > 0;
-            runFork(
-              attempt({ operation: "swipeNavigate", tabId, webContentsId: wc.id }, () => {
-                const history = wc.navigationHistory;
-                if (forward ? !history.canGoForward() : !canGoBack(wc)) return;
-                leavingGuests.add(wc.id);
-                if (forward) history.goForward();
-                else history.goBack();
-              }).pipe(Effect.ignore),
-            );
-          }
-        }
+    // The guest preload judges wheel gestures in the renderer and reports only
+    // discrete zoom/history actions; shapes are validated before use.
+    const gestureAction = (_event: unknown, rawAction: unknown): void => {
+      const action = decodeGuestGestureAction(rawAction);
+      if (!action) return;
+      if (action.type === "zoom") {
+        runFork(
+          applyZoom(tabId, (current) => nextZoomLevel(current, action.direction)).pipe(
+            Effect.ignore,
+          ),
+        );
         return;
       }
+      runFork(
+        attempt({ operation: "gestureNavigate", tabId, webContentsId: wc.id }, () => {
+          const history = wc.navigationHistory;
+          if (action.delta > 0 ? !history.canGoForward() : !canGoBack(wc)) return;
+          leavingGuests.add(wc.id);
+          if (action.delta > 0) history.goForward();
+          else history.goBack();
+        }).pipe(Effect.ignore),
+      );
+    };
+    // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
+    const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
       // Electron reports thumb buttons as "back" and "forward", which its typings omit.
       const button: string | undefined = mouse.button;
       if (button !== "back" && button !== "forward") return;
@@ -1858,6 +1799,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("before-input-event", beforeInput);
         wc.off("before-mouse-event", beforeMouse);
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
+        wc.ipc.off(GESTURE_ACTION_CHANNEL, gestureAction);
         wc.ipc.off(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys();
@@ -1879,6 +1821,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("audio-state-changed", audioStateChanged);
         wc.on("found-in-page", foundInPage as never);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
+        wc.ipc.on(GESTURE_ACTION_CHANNEL, gestureAction);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);

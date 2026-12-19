@@ -34,7 +34,11 @@ import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  ELEMENT_PICKED_CHANNEL,
+  GESTURE_ACTION_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -414,6 +418,7 @@ const makeFaviconWebContents = (options?: {
 }) => {
   const sourcePng = makeSourcePng();
   const listeners = new Map<string, (...args: never[]) => void>();
+  const ipcListeners = new Map<string, (...args: never[]) => void>();
   let currentUrl = options?.url ?? "http://localhost:3200/";
   let destroyed = false;
   let loading = false;
@@ -462,7 +467,12 @@ const makeFaviconWebContents = (options?: {
       listeners.set(event, listener);
     }),
     off,
-    ipc: { on: vi.fn(), off: vi.fn() },
+    ipc: {
+      on: vi.fn((channel: string, listener: (...args: never[]) => void) => {
+        ipcListeners.set(channel, listener);
+      }),
+      off: vi.fn(),
+    },
     send: webviewSend,
     session: { fetch },
     navigationHistory: { canGoBack: () => false, canGoForward: () => false },
@@ -483,6 +493,7 @@ const makeFaviconWebContents = (options?: {
     executeJavaScriptInIsolatedWorld,
     fetch,
     debuggerOff,
+    ipcListeners,
     listeners,
     loadURL,
     off,
@@ -649,7 +660,7 @@ describe("PreviewManager", () => {
       ),
   );
 
-  effectIt.effect("steps tab zoom for ctrl+wheel pinch gestures without reaching the page", () =>
+  effectIt.effect("steps tab zoom for gesture zoom actions from the guest preload", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
@@ -660,34 +671,26 @@ describe("PreviewManager", () => {
           preview.webContents as unknown as { setZoomFactor: ReturnType<typeof vi.fn> }
         ).setZoomFactor;
         setZoomFactor.mockClear();
-        const beforeInput = preview.listeners.get("before-mouse-event")!;
-        const preventDefault = vi.fn();
-        const wheel = (deltaY: number) =>
-          beforeInput(
-            { preventDefault } as never,
-            {
-              type: "mouseWheel",
-              deltaX: 0,
-              deltaY,
-              modifiers: ["control"],
-            } as never,
-          );
+        const gestureAction = preview.ipcListeners.get(GESTURE_ACTION_CHANNEL)! as (
+          event: unknown,
+          action: unknown,
+        ) => void;
+        expect(gestureAction).toBeDefined();
 
-        wheel(-60);
+        gestureAction({}, { type: "zoom", direction: "in" });
         yield* Effect.yieldNow;
-        wheel(-40);
         yield* Effect.yieldNow;
+        gestureAction({}, { type: "zoom", direction: "in" });
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
 
-        expect(preventDefault).toHaveBeenCalledTimes(2);
         expect(setZoomFactor).toHaveBeenCalledWith(1.1);
         expect(setZoomFactor).toHaveBeenCalledWith(1.25);
       }),
     ),
   );
 
-  effectIt.effect("navigates forward once for a strong horizontal wheel swipe", () =>
+  effectIt.effect("navigates history for gesture history actions from the guest preload", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
@@ -706,37 +709,26 @@ describe("PreviewManager", () => {
         fromId.mockReturnValue(preview.webContents);
         yield* manager.createTab("tab_swipe");
         yield* manager.registerWebview("tab_swipe", 42);
-        const beforeInput = preview.listeners.get("before-mouse-event")!;
-        const preventDefault = vi.fn();
-        const wheel = (deltaX: number, deltaY: number) =>
-          beforeInput(
-            { preventDefault } as never,
-            {
-              type: "mouseWheel",
-              deltaX,
-              deltaY,
-              modifiers: [],
-            } as never,
-          );
+        const gestureAction = preview.ipcListeners.get(GESTURE_ACTION_CHANNEL)! as (
+          event: unknown,
+          action: unknown,
+        ) => void;
 
-        wheel(60, 0);
-        wheel(60, 0);
-        wheel(60, 0);
-        wheel(60, 0);
+        gestureAction({}, { type: "history", delta: 1 });
         yield* Effect.yieldNow;
         yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-
-        // The first two events still reach the page as horizontal scroll; the
-        // triggering and latched events are swallowed.
-        expect(preventDefault).toHaveBeenCalledTimes(2);
         expect(goForward).toHaveBeenCalledTimes(1);
         expect(goBack).not.toHaveBeenCalled();
+
+        gestureAction({}, { type: "history", delta: -1 });
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(goBack).toHaveBeenCalledTimes(1);
       }),
     ),
   );
 
-  effectIt.effect("leaves vertical wheel scrolling alone", () =>
+  effectIt.effect("ignores malformed gesture actions from the guest", () =>
     withManager((manager) =>
       Effect.gen(function* () {
         const preview = makeFaviconWebContents();
@@ -752,25 +744,30 @@ describe("PreviewManager", () => {
           },
         });
         fromId.mockReturnValue(preview.webContents);
-        yield* manager.createTab("tab_vertical_wheel");
-        yield* manager.registerWebview("tab_vertical_wheel", 42);
-        const beforeInput = preview.listeners.get("before-mouse-event")!;
-        const preventDefault = vi.fn();
+        yield* manager.createTab("tab_bad_gesture");
+        yield* manager.registerWebview("tab_bad_gesture", 42);
+        const setZoomFactor = (
+          preview.webContents as unknown as { setZoomFactor: ReturnType<typeof vi.fn> }
+        ).setZoomFactor;
+        setZoomFactor.mockClear();
+        const gestureAction = preview.ipcListeners.get(GESTURE_ACTION_CHANNEL)! as (
+          event: unknown,
+          action: unknown,
+        ) => void;
 
-        for (let index = 0; index < 3; index += 1) {
-          beforeInput(
-            { preventDefault } as never,
-            {
-              type: "mouseWheel",
-              deltaX: 10,
-              deltaY: 80,
-              modifiers: [],
-            } as never,
-          );
+        for (const raw of [
+          null,
+          "zoom",
+          { type: "zoom", direction: "sideways" },
+          { type: "history", delta: 2 },
+          { type: "navigate", delta: 1 },
+        ]) {
+          gestureAction({}, raw);
         }
         yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
 
-        expect(preventDefault).not.toHaveBeenCalled();
+        expect(setZoomFactor).not.toHaveBeenCalled();
         expect(goForward).not.toHaveBeenCalled();
       }),
     ),
