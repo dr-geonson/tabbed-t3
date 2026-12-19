@@ -37,6 +37,27 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
+## Custom additions in this fork
+
+This fork (`tabbed-t3`) adds a VS Code-style workspace tab bar on top of T3 Code, so each
+project (or Jira-style work unit) can live in its own tab:
+
+<p align="center">
+  <img src="./.github/readme/workspace-tabs.png" width="100%" alt="T3 Code with the workspace tab bar: All, payments-api, t3code, and infra-net tabs above the sidebar" />
+</p>
+
+- **Workspace tabs** — Open projects from the `+` picker (search, open tabs, recent and
+  recently closed projects), close with `×` / middle-click / `⌘⇧W`, and reopen with `⌘⇧T`.
+  Closing a tab is non-destructive: running threads keep going in the `All` tab, and each
+  tab restores its last thread, search, and sidebar scope.
+- **Drag to reorder** — Drag tabs left or right to reorder them; drop on `All` to move a
+  tab first, or on the empty tab-bar area to move it last. Order persists across restarts.
+- **Bracket shortcuts** — `⌘[` / `⌘]` move to the previous/next thread, and
+  `⌘⇧[` / `⌘⇧]` move between workspace tabs (the terminal keeps its own tab chords while
+  focused). `Ctrl+Tab` tab cycling also works.
+- **Composer usage monitor** — Per-provider usage limits and context usage in the
+  composer, merged across connected environments with the active provider's limits first.
+
 ## Install
 
 ### Desktop app
