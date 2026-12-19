@@ -136,6 +136,15 @@ const ZOOM_LEVELS: ReadonlyArray<number> = [
 
 const DEFAULT_ZOOM_FACTOR = 1.0;
 const ZOOM_EPSILON = 0.001;
+// Trackpad pinch arrives as ctrl+wheel: accumulate it into discrete zoom steps
+// while the gesture keeps moving, and start a fresh accumulation after a pause.
+const PINCH_ZOOM_STEP_PX = 48;
+const PINCH_GESTURE_GAP_MS = 200;
+// A deliberate two-finger horizontal swipe accumulates fast, dominant deltaX;
+// ordinary horizontal scrolling stays below the trigger or the dominance ratio.
+const WHEEL_SWIPE_TRIGGER_PX = 140;
+const WHEEL_SWIPE_DOMINANCE = 3;
+const WHEEL_SWIPE_GESTURE_GAP_MS = 180;
 const RECORDING_ARM_GRACE_MS = 10_000;
 const PICTURE_IN_PICTURE_FRAME_INTERVAL_MS = Math.ceil(1_000 / 12);
 const PICTURE_IN_PICTURE_JPEG_QUALITY = 80;
@@ -1625,8 +1634,83 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
       runFork(handleHumanInput(rawSignal));
     };
+    let pinchSum = 0;
+    let pinchLastTime = 0;
+    let swipeSumX = 0;
+    let swipeSumY = 0;
+    let swipeLastTime = 0;
+    let swipeTriggered = false;
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
     const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
+      if (mouse.type === "mouseWheel") {
+        // oxlint-disable-next-line effecttsgo/global-date -- Synchronous before-mouse-event handler; wheel gestures must be timed outside any Effect runtime.
+        const now = Date.now();
+        const wheel = mouse as Electron.MouseWheelInputEvent;
+        const deltaX = wheel.deltaX ?? 0;
+        const deltaY = wheel.deltaY ?? 0;
+        const modifiers = mouse.modifiers ?? [];
+        // Trackpad pinch zooms the tab in steps instead of reaching the page.
+        if (
+          modifiers.some(
+            (modifier) =>
+              modifier === "control" ||
+              modifier === "ctrl" ||
+              modifier === "meta" ||
+              modifier === "command" ||
+              modifier === "cmd",
+          )
+        ) {
+          event.preventDefault();
+          pinchSum = now - pinchLastTime <= PINCH_GESTURE_GAP_MS ? pinchSum + deltaY : deltaY;
+          pinchLastTime = now;
+          const direction = pinchSum < 0 ? "in" : "out";
+          const steps = Math.floor(Math.abs(pinchSum) / PINCH_ZOOM_STEP_PX);
+          if (steps === 0) return;
+          pinchSum -= Math.sign(pinchSum) * steps * PINCH_ZOOM_STEP_PX;
+          runFork(
+            Effect.forEach(
+              Array.from({ length: steps }, () => direction),
+              (step) => applyZoom(tabId, (current) => nextZoomLevel(current, step)),
+              { discard: true },
+            ).pipe(Effect.ignore),
+          );
+          return;
+        }
+        // A strong horizontal swipe navigates history once per gesture; the rest of
+        // the gesture is swallowed so the page does not also scroll sideways.
+        if (!modifiers.includes("shift") && !modifiers.includes("alt")) {
+          if (now - swipeLastTime > WHEEL_SWIPE_GESTURE_GAP_MS) {
+            swipeSumX = 0;
+            swipeSumY = 0;
+            swipeTriggered = false;
+          }
+          swipeSumX += deltaX;
+          swipeSumY += deltaY;
+          swipeLastTime = now;
+          if (swipeTriggered) {
+            event.preventDefault();
+            return;
+          }
+          if (
+            Math.abs(swipeSumX) >= WHEEL_SWIPE_TRIGGER_PX &&
+            Math.abs(swipeSumX) > Math.abs(swipeSumY) * WHEEL_SWIPE_DOMINANCE
+          ) {
+            swipeTriggered = true;
+            event.preventDefault();
+            const forward = swipeSumX > 0;
+            runFork(
+              attempt({ operation: "swipeNavigate", tabId, webContentsId: wc.id }, () => {
+                const history = wc.navigationHistory;
+                if (forward ? !history.canGoForward() : !canGoBack(wc)) return;
+                leavingGuests.add(wc.id);
+                if (forward) history.goForward();
+                else history.goBack();
+              }).pipe(Effect.ignore),
+            );
+          }
+        }
+        return;
+      }
       // Electron reports thumb buttons as "back" and "forward", which its typings omit.
       const button: string | undefined = mouse.button;
       if (button !== "back" && button !== "forward") return;

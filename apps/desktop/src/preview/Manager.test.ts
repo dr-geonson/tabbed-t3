@@ -649,6 +649,133 @@ describe("PreviewManager", () => {
       ),
   );
 
+  effectIt.effect("steps tab zoom for ctrl+wheel pinch gestures without reaching the page", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_pinch");
+        yield* manager.registerWebview("tab_pinch", 42);
+        const setZoomFactor = (
+          preview.webContents as unknown as { setZoomFactor: ReturnType<typeof vi.fn> }
+        ).setZoomFactor;
+        setZoomFactor.mockClear();
+        const beforeInput = preview.listeners.get("before-mouse-event")!;
+        const preventDefault = vi.fn();
+        const wheel = (deltaY: number) =>
+          beforeInput(
+            { preventDefault } as never,
+            {
+              type: "mouseWheel",
+              deltaX: 0,
+              deltaY,
+              modifiers: ["control"],
+            } as never,
+          );
+
+        wheel(-60);
+        yield* Effect.yieldNow;
+        wheel(-40);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        expect(preventDefault).toHaveBeenCalledTimes(2);
+        expect(setZoomFactor).toHaveBeenCalledWith(1.1);
+        expect(setZoomFactor).toHaveBeenCalledWith(1.25);
+      }),
+    ),
+  );
+
+  effectIt.effect("navigates forward once for a strong horizontal wheel swipe", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        const goForward = vi.fn();
+        const goBack = vi.fn();
+        Object.assign(preview.webContents, {
+          navigationHistory: {
+            canGoBack: () => true,
+            canGoForward: () => true,
+            getActiveIndex: () => 2,
+            getEntryAtIndex: () => ({ url: "https://example.com/previous" }),
+            goBack,
+            goForward,
+          },
+        });
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_swipe");
+        yield* manager.registerWebview("tab_swipe", 42);
+        const beforeInput = preview.listeners.get("before-mouse-event")!;
+        const preventDefault = vi.fn();
+        const wheel = (deltaX: number, deltaY: number) =>
+          beforeInput(
+            { preventDefault } as never,
+            {
+              type: "mouseWheel",
+              deltaX,
+              deltaY,
+              modifiers: [],
+            } as never,
+          );
+
+        wheel(60, 0);
+        wheel(60, 0);
+        wheel(60, 0);
+        wheel(60, 0);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        // The first two events still reach the page as horizontal scroll; the
+        // triggering and latched events are swallowed.
+        expect(preventDefault).toHaveBeenCalledTimes(2);
+        expect(goForward).toHaveBeenCalledTimes(1);
+        expect(goBack).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
+  effectIt.effect("leaves vertical wheel scrolling alone", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        const goForward = vi.fn();
+        Object.assign(preview.webContents, {
+          navigationHistory: {
+            canGoBack: () => true,
+            canGoForward: () => true,
+            getActiveIndex: () => 2,
+            getEntryAtIndex: () => ({ url: "https://example.com/previous" }),
+            goBack: vi.fn(),
+            goForward,
+          },
+        });
+        fromId.mockReturnValue(preview.webContents);
+        yield* manager.createTab("tab_vertical_wheel");
+        yield* manager.registerWebview("tab_vertical_wheel", 42);
+        const beforeInput = preview.listeners.get("before-mouse-event")!;
+        const preventDefault = vi.fn();
+
+        for (let index = 0; index < 3; index += 1) {
+          beforeInput(
+            { preventDefault } as never,
+            {
+              type: "mouseWheel",
+              deltaX: 10,
+              deltaY: 80,
+              modifiers: [],
+            } as never,
+          );
+        }
+        yield* Effect.yieldNow;
+
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(goForward).not.toHaveBeenCalled();
+      }),
+    ),
+  );
+
   effectIt.effect.each([
     "navigate",
     "reload",
