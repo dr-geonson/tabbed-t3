@@ -523,6 +523,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("combine matching repositories environments sidebar")],
   },
   {
+    id: "neovim-auto-connect",
+    title: msg("Connect Neovim automatically"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: ["vim", "nvim", "bridge", "네오빔", "자동 연결"],
+  },
+  {
+    id: "neovim-sneak-highlights",
+    title: msg("Highlight Sneak jump targets"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: ["Neovim", "vim-sneak", "nvim", "네오빔", "점프", "하이라이트"],
+  },
+  {
     id: "navigation-entries",
     title: msg("Navigation entries"),
     to: "/settings/general",

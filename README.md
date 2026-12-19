@@ -57,6 +57,9 @@ project (or Jira-style work unit) can live in its own tab:
   focused). `Ctrl+Tab` tab cycling also works.
 - **Composer usage monitor** — Per-provider usage limits and context usage in the
   composer, merged across connected environments with the active provider's limits first.
+- **Neovim editing** — Use your own Neovim configuration in the local file editor. The
+  [optional bridge and setup guide](./tools/neovim/README.md) cover automatic connection
+  on macOS, manual pairing, and jump highlights for vim-sneak.
 
 ## Install
 

@@ -1,0 +1,167 @@
+vi.mock(import("~/state/primaryEnvironment"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...(await original()),
+    hostEnvironmentIdAtom: Atom.make<string | null>("markdown-preview-test"),
+  };
+});
+
+it("pairs a real Neovim with the file surface", async () => {
+  using _settings = setup();
+  const css = document.createElement("style");
+  css.textContent = appCss;
+  document.head.append(css);
+  using _css = { [Symbol.dispose]: () => css.remove() };
+  await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+  state.file = {
+    relativePath: "server.ts",
+    contents: "hello world\n",
+    byteLength: 12,
+    truncated: false,
+  };
+  if (!__MANUAL__)
+    vi.stubGlobal("desktopBridge", {
+      isCustomFrontend: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+  using _restore = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  await using screen = await render(
+    <div className="flex h-96 w-full">{filePreview("server.ts")}</div>,
+  );
+  const find = <T extends HTMLElement>(selector: string) =>
+    screen.container.querySelector<T>(selector)!;
+  const bar = () => find("[data-neovim-bar]");
+  const mode = async (s: string) =>
+    vi.waitFor(() => expect(bar()?.textContent).toContain(s), { timeout: 4500 });
+  await mode("Neovim");
+  if (__MANUAL__) {
+    await userEvent.click(find("[data-neovim-bar] button"));
+    await userEvent.fill(find<HTMLInputElement>("[data-neovim-bar] input"), "__PAIR__");
+    await userEvent.click(find("[data-neovim-bar] button[type=submit]"));
+  }
+  await mode("normal");
+  const editor = () => find("diffs-container")?.shadowRoot?.querySelector("[data-content]");
+  if (!__MANUAL__) {
+    expect(bar().querySelector("input")).toBeNull();
+    await userEvent.click(editor()!);
+  }
+  await vi.waitFor(() => expect(deepActiveElement()).toBe(editor()));
+  await userEvent.keyboard("gg0");
+  if (__SNEAK__) {
+    await userEvent.keyboard("swo");
+    await userEvent.keyboard("x");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("hello orld"));
+    await userEvent.keyboard("u0");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("hello world"));
+  }
+  await userEvent.keyboard("u");
+  await userEvent.keyboard("ciw");
+  await mode("insert");
+  await vi.waitFor(() => expect(editor()?.textContent).not.toContain("hello"));
+  expect(editor()?.textContent).toContain("world");
+  await cdp().send("Input.insertText", { text: "안녕" });
+  await vi.waitFor(() => expect(editor()?.textContent).toContain("안녕 world"));
+  await userEvent.keyboard("{Escape}");
+  await mode("normal");
+  await userEvent.keyboard("w.");
+  await vi.waitFor(() => expect(editor()?.textContent).toContain("안녕 안녕"));
+  await userEvent.keyboard("u");
+  await vi.waitFor(() => expect(editor()?.textContent).toContain("안녕 world"));
+  await userEvent.keyboard("{Control>}r{/Control}");
+  await vi.waitFor(() => expect(editor()?.textContent).toContain("안녕 안녕"));
+  await userEvent.keyboard(":w");
+  await mode(":w");
+  await userEvent.keyboard("{Enter}");
+  await mode("normal");
+  await vi.waitFor(() =>
+    expect(state.writeFile).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ contents: "안녕 안녕\n" }) }),
+    ),
+  );
+  await userEvent.keyboard("0viw");
+  await mode("visual");
+  const { page } = await import("vite-plus/test/browser");
+  await page.screenshot({ path: "__SHOT__" });
+  await userEvent.keyboard("{Escape}");
+  await mode("normal");
+  await userEvent.keyboard(":q{Enter}");
+  await vi.waitFor(() => expect(bar().textContent).toBe("Neovim"));
+  await userEvent.keyboard("z");
+  await vi.waitFor(() => expect(editor()?.textContent).toContain("z"));
+});
+
+if (__SNEAK__)
+  it("pairs a real Neovim and displays Sneak in the file panel", async () => {
+    using _settings = setup();
+    const { page } = await import("vite-plus/test/browser");
+    const { NeovimSettings } = await import("./neovim/NeovimSettings");
+    const css = document.createElement("style");
+    css.textContent = appCss;
+    document.head.append(css);
+    using _css = { [Symbol.dispose]: () => css.remove() };
+    vi.stubGlobal("desktopBridge", {
+      isCustomFrontend: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    });
+    using _restore = { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+    await page.viewport(760, 560);
+    const contents =
+      'const words = ["world", "work", "wide"];\n// 한글 점프 위치\nconst result = words.join(" ");\n';
+    state.file = {
+      relativePath: "index.ts",
+      contents,
+      byteLength: new TextEncoder().encode(contents).length,
+      truncated: false,
+    };
+    await using screen = await render(
+      <div className="space-y-6 bg-background p-4 text-foreground">
+        <div className="flex h-60 w-full">{filePreview("index.ts")}</div>
+        <NeovimSettings />
+      </div>,
+    );
+    const el = (q: string) => screen.container.querySelector<HTMLElement>(q)!;
+    const editor = () =>
+      el("diffs-container").shadowRoot!.querySelector<HTMLElement>("[data-content]")!;
+    const text = (name = "sneak") =>
+      Array.from(CSS.highlights.get("t3-neovim-" + name) ?? [], (r) => r.toString()).join("");
+    const check = (expected: string, name = "sneak") =>
+      vi.waitFor(() => expect(text(name)).toBe(expected), { timeout: 3200 });
+    const normal = () =>
+      vi.waitFor(() => expect(el("[data-neovim-mode]")?.textContent).toBe("normal"), {
+        timeout: 4500,
+      });
+    await normal();
+    await userEvent.click(editor());
+    await userEvent.keyboard("gg0s");
+    await vi.waitFor(() => expect(text()).toContain("한글점프위치"));
+    await userEvent.keyboard("w");
+    await check("wowowowiwo");
+    await userEvent.keyboard("o");
+    await check("wo", "landed");
+    await check("wowowo");
+    await page.screenshot({ path: "__LANDSHOT__" });
+    await userEvent.keyboard(";");
+    await check("wowo");
+    await userEvent.keyboard("{Escape}");
+    await check("");
+    await check("", "landed");
+    await userEvent.keyboard("S");
+    await check("cowo");
+    await userEvent.keyboard("{Escape}");
+    await check("");
+    await userEvent.keyboard("gg0sw");
+    await check("wowowowiwo");
+    await page.screenshot({ path: "__HINTSHOT__" });
+    const switches = screen.container.querySelectorAll<HTMLElement>('[role="switch"]');
+    expect(switches).toHaveLength(2);
+    await userEvent.click(switches[1]!);
+    await check("");
+    await userEvent.click(switches[1]!);
+    await check("wowowowiwo");
+    await userEvent.click(switches[0]!);
+    await vi.waitFor(() => expect(el("[data-neovim-mode]")).toBeNull());
+    await check("");
+    await userEvent.click(switches[0]!);
+    await normal();
+    expect(state.writeFile).not.toHaveBeenCalled();
+  });

@@ -165,6 +165,7 @@ import {
   workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import { NeovimBar, type NeovimSession } from "./neovim/NeovimBar";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
@@ -1001,6 +1002,7 @@ function WorkspaceSourcePreview({
 }
 
 interface EditableFileSurfaceProps {
+  neovimPath?: string | undefined;
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
   cwd: string;
@@ -1021,6 +1023,7 @@ interface FileSelectionOverride {
 }
 
 function EditableFileSurface({
+  neovimPath,
   environmentId,
   projectId,
   cwd,
@@ -1088,6 +1091,7 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const neovimSession = useRef<NeovimSession | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onAttach: (editor) => {
       editorRef.current = editor;
@@ -1105,6 +1109,7 @@ function EditableFileSurface({
     editor,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
+    neovimSession.current?.changed();
     // The editor uses one line ending throughout. Undoing back to the loaded text must
     // restore the original line endings, including mixed ones.
     const atBaseline = file.contents === editorBaseline;
@@ -1434,6 +1439,16 @@ function EditableFileSurface({
           onComment={commentSelectedRange}
         />
       </div>
+      {neovimPath && editable ? (
+        <NeovimBar
+          key={externalFile.cacheKey}
+          sessionRef={neovimSession}
+          path={neovimPath}
+          editorRef={editorRef}
+          surfaceRef={surfaceRef}
+          target={saveTarget}
+        />
+      ) : null}
     </EditProvider>
   );
 }
@@ -2327,6 +2342,11 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
+                  neovimPath={
+                    environmentId === primaryEnvironmentId || environmentId === hostEnvironmentId
+                      ? (absolutePath ?? undefined)
+                      : undefined
+                  }
                   key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}

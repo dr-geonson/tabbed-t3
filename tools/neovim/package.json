@@ -1,0 +1,29 @@
+{
+  "name": "t3-neovim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Neovim integration for the T3 Code file editor, modeled after vscode-neovim",
+  "license": "MIT",
+  "bin": {
+    "t3-neovim-bridge": "./bridge/src/cli.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "bridge": "node bridge/src/cli.mjs",
+    "test": "node --import tsx --test bridge/test/*.mjs test/*.mjs",
+    "test:bridge": "node --test bridge/test/*.mjs",
+    "test:panel": "node scripts/test-panel.mjs",
+    "autostart": "node scripts/login.mjs",
+    "autostart:remove": "node scripts/login.mjs --remove"
+  },
+  "dependencies": {
+    "neovim": "^5.5.0",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.16"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
