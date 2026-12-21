@@ -1497,6 +1497,54 @@ describe("MessagesTimeline citations", () => {
     );
   }
 
+  it("scrolls one page for a scroll chord whose key up never arrives", async () => {
+    setup();
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue("MacIntel");
+    using _platform = { [Symbol.dispose]: () => vi.restoreAllMocks() };
+    const routeThreadKey = `environment-local:thread-chord-${Math.random().toString(36).slice(2)}`;
+    const entries = Array.from({ length: 30 }, (_, index) => [
+      message(`Question ${index}`, {}, `user-${index}`),
+      message(`Answer ${index}`, { role: "assistant" }, `assistant-${index}`),
+    ]).flat();
+    await using screen = await renderElement(
+      <CitationFollowTimeline
+        entries={entries}
+        routeThreadKey={routeThreadKey}
+        citationRequest={null}
+      />,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+    // Resolves once the position stops changing, whatever moved it.
+    const settledScrollTop = async (accept: (top: number) => boolean) => {
+      let previous = -1;
+      await vi.waitFor(
+        () => {
+          const current = viewport.scrollTop;
+          const settled = current === previous && accept(current);
+          previous = current;
+          expect(settled).toBe(true);
+        },
+        { interval: 100, timeout: 5000 },
+      );
+      return viewport.scrollTop;
+    };
+    const start = await settledScrollTop((top) => top > 1000);
+
+    // macOS never delivers the J/K key up while Cmd is held, so only the key down is sent.
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        code: "KeyK",
+        metaKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    const end = await settledScrollTop((top) => start - top > 100);
+
+    expect(start - end).toBeLessThanOrEqual(viewport.clientHeight);
+  });
+
   it("releases follow when a diagonal wheel over the minimap scrolls the timeline up", async () => {
     setup();
     const routeThreadKey = `environment-local:thread-wheel-${Math.random().toString(36).slice(2)}`;

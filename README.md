@@ -47,9 +47,27 @@ project (or Jira-style work unit) can live in its own tab:
 </p>
 
 - **Workspace tabs** — Open projects from the `+` picker (search, open tabs, recent and
-  recently closed projects), close with `×` / middle-click / `⌘⇧W`, and reopen with `⌘⇧T`.
+  recently closed projects), close with `×` / middle-click / `⌘⇧W`, and reopen from the picker's recently closed list.
   Closing a tab is non-destructive: running threads keep going in the `All` tab, and each
   tab restores its last thread, search, and sidebar scope.
+- **Keyboard project picker** — `⌘T` opens the picker from anywhere: the composer, the
+  terminal, and with the right panel open. Type to filter, move with `↑` `↓` or `⌘N` `⌘P`
+  (`Ctrl+N` `Ctrl+P` work too), open or switch with `Enter`, close with `⌘T` or `Esc`.
+  `All` is the first row of the open tabs. The picker takes `⌘T` from the right panel's
+  default "new panel tab", so bind **Right Panel: New** (`rightPanel.new`) to another key such
+  as `mod+shift+t` in **Settings → Keybindings**, and unassign **View: Reopen Closed**
+  (`view.reopenClosed`, default `mod+shift+t`) if you reuse that key. A closed project tab is
+  one click away in the picker's "Recently closed" list or the tab bar's reopen button.
+- **Vim-style scroll chords** — `⌘⇧J` scrolls the current pane down a page and `⌘⇧K` up
+  (`Ctrl+Shift` off macOS). Holding the key keeps scrolling. In the composer or after a
+  click on chat text it scrolls the chat timeline, with the same follow handling as
+  `PageUp`/`PageDown`; elsewhere it scrolls the pane you last clicked or focused. These are
+  handled by the frontend, not by keybindings, so they only need the upstream defaults on
+  `mod+shift+j` and `mod+shift+k` unassigned (**Preview: Toggle** and **Pull Request: Copy
+  Number**). A focused terminal and open dialogs keep the keys. To toggle the panels, bind
+  `⌘⇧H` to **Sidebar: Toggle** (`sidebar.toggle`) and `⌘⇧L` to **Right Panel: Toggle**
+  (`rightPanel.toggle`) in **Settings → Keybindings**, after unassigning **Composer: Host**
+  and **Composer: Previous Worktree**, which use those keys by default.
 - **Drag to reorder** — Drag tabs left or right to reorder them; drop on `All` to move a
   tab first, or on the empty tab-bar area to move it last. Order persists across restarts.
 - **Bracket shortcuts** — `⌘[` / `⌘]` move to the previous/next thread, and

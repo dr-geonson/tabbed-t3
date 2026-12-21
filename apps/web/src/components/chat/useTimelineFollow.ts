@@ -1,4 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { registerTimelineScrollChords } from "../../shortcuts/scrollChords";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
@@ -460,7 +461,16 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
+    const unregisterScrollChords = registerTimelineScrollChords({
+      scrollNode: viewport.scrollNode,
+      // A tap: the key up is sent at once so the controller never enters its hold mode.
+      page: (key) => {
+        onComposerPageScrollKeyDownStable(key, false);
+        onComposerPageScrollKeyUpStable(key);
+      },
+    });
     return () => {
+      unregisterScrollChords();
       unsubscribe();
       controller.dispose();
       cancelBoundaryScroll();

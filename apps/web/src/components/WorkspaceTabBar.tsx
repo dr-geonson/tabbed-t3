@@ -26,18 +26,17 @@ import {
   useState,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { useClosedViewStore } from "../closedViewStore";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
-import { isEditableFocused } from "../lib/editableFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
+import { installScrollChords } from "../shortcuts/scrollChords";
 import { cn, isMacPlatform } from "../lib/utils";
-import { isRightPanelOpen } from "../rightPanelStore";
 import {
   resolveSidebarProjectScopeKey,
   type SidebarProjectSnapshot,
@@ -48,8 +47,8 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentProjects } from "../state/projects";
-import { resolveThreadRouteRef } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
+import { moveWorkspaceTabPickerIndex, workspaceTabPickerKeyAction } from "../workspaceTabPicker";
 import {
   ALL_WORKSPACE_TAB_ID,
   isRememberableTabRoute,
@@ -73,6 +72,10 @@ const WORKSPACE_TAB_END_DROP_KEY = "__workspace_tab_end__";
 
 const EMPTY_STATS: ProjectTabStats = { count: 0, working: false, attention: false };
 const EMPTY_DELEGATED_SET: ReadonlySet<string> = new Set();
+
+/** Style for the picker row the keyboard cursor is on (set through data-picker-highlighted). */
+const PICKER_ROW_HIGHLIGHT_CLASS =
+  "data-[picker-highlighted=true]:bg-accent data-[picker-highlighted=true]:ring-1 data-[picker-highlighted=true]:ring-primary/30";
 
 function isKeybindingCaptureTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.closest("[data-keybinding-capture]") !== null;
@@ -119,6 +122,10 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const pickerListRef = useRef<HTMLDivElement | null>(null);
+  // Row the keyboard cursor is on. Null means "the first row": it is reset whenever the
+  // picker opens or the query changes, and also when its row is filtered out.
+  const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   // Raw store key of the tab being dragged (ref stays authoritative during a
   // synchronous dragstart -> drop sequence); state mirrors it for styling.
   const draggedProjectKeyRef = useRef<string | null>(null);
@@ -207,6 +214,7 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
     selectTab(tabId);
     setPickerOpen(false);
     setPickerQuery("");
+    setHighlightedKey(null);
     navigateToRememberedTabRoute(tabId);
   };
 
@@ -235,10 +243,11 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
     if (!reopened) return;
     setPickerOpen(false);
     setPickerQuery("");
+    setHighlightedKey(null);
     navigateToRememberedTabRoute(reopened);
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for Ctrl+Tab, Mod+Shift+W, Mod+T, and Mod+Shift+T fallback
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener for Ctrl+Tab, Mod+Shift+[ ], Mod+Shift+W and Mod+T
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -289,29 +298,29 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
         return;
       }
 
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "t") {
-        if (isTerminalFocused() || isEditableFocused(event.target)) return;
-        const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-        if (routeThreadRef && isRightPanelOpen(routeThreadRef)) return;
+      // Always opens the picker: from the composer, the terminal, and with the right panel open.
+      // Shift is excluded on purpose: Cmd+Shift+T is left to the app (rightPanel.new in this setup).
+      // Matching the physical key keeps it working under a Korean input source.
+      if (
+        mod &&
+        !event.shiftKey &&
+        !event.altKey &&
+        (event.code === "KeyT" || event.key.toLowerCase() === "t")
+      ) {
         event.preventDefault();
         event.stopPropagation();
         setPickerOpen((open) => !open);
         setPickerQuery("");
-        return;
-      }
-
-      if (mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "t") {
-        if (useClosedViewStore.getState().entries.length > 0) return;
-        if (useWorkspaceTabStore.getState().closedProjectKeys.length === 0) return;
-        event.preventDefault();
-        event.stopPropagation();
-        handleReopenLast();
+        setHighlightedKey(null);
       }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listeners for the Mod+Shift+J/K scroll chords
+  useEffect(() => installScrollChords(), []);
 
   const openTabs: SidebarProjectSnapshot[] = [];
   // Displayed tabs use resolved group keys; DnD must move the raw persisted
@@ -366,6 +375,65 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
       if (rb !== undefined) return 1;
       return 0;
     });
+
+  // "All" is a tab like the others, so it is a picker row too (first among the open tabs).
+  const allLabel = gt`All`;
+  const showAllRow =
+    normalizedQuery.length === 0 ||
+    "all".includes(normalizedQuery) ||
+    allLabel.toLowerCase().includes(normalizedQuery);
+  // Tab ids in the order the picker draws them, so the keyboard cursor walks them top to bottom.
+  const pickerKeys = [
+    ...closedGroups.map((group) => group.projectKey),
+    ...(showAllRow ? [ALL_WORKSPACE_TAB_ID] : []),
+    ...openPickerGroups.map((group) => group.projectKey),
+    ...recentAndOtherGroups.map((group) => group.projectKey),
+  ];
+  const pickerIndexByKey = new Map(pickerKeys.map((key, index) => [key, index] as const));
+  const highlightedIndex =
+    pickerKeys.length === 0 ? -1 : (pickerIndexByKey.get(highlightedKey ?? "") ?? 0);
+
+  const handlePickerKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    const action = workspaceTabPickerKeyAction(event.nativeEvent);
+    if (action === null) return;
+    // The key is ours: keep chat.new (Cmd+N), the file picker (Cmd+P) and friends from firing.
+    event.preventDefault();
+    event.stopPropagation();
+    if (action === "close") {
+      setPickerOpen(false);
+      setPickerQuery("");
+      setHighlightedKey(null);
+      return;
+    }
+    if (action === "select") {
+      const key = pickerKeys[highlightedIndex];
+      if (key !== undefined) handleSelectTab(key);
+      return;
+    }
+    const next = moveWorkspaceTabPickerIndex(
+      highlightedIndex,
+      action === "next" ? 1 : -1,
+      pickerKeys.length,
+    );
+    const key = pickerKeys[next];
+    if (key !== undefined) setHighlightedKey(key);
+  };
+
+  const pickerRowProps = (projectKey: string) => ({
+    "data-picker-highlighted": pickerIndexByKey.get(projectKey) === highlightedIndex,
+    // Pointer and keyboard share one cursor, so the row under the mouse is what Enter opens.
+    onMouseMove: () => {
+      if (pickerIndexByKey.get(projectKey) !== highlightedIndex) setHighlightedKey(projectKey);
+    },
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the picker list's DOM scroll position on the keyboard-highlighted row
+  useEffect(() => {
+    if (!pickerOpen) return;
+    pickerListRef.current
+      ?.querySelector<HTMLElement>('[data-picker-highlighted="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [pickerOpen, highlightedIndex]);
 
   const handleTabMiddleClick = (event: ReactMouseEvent<HTMLElement>, projectKey: string) => {
     if (event.button !== 1) return;
@@ -648,6 +716,7 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
             open={pickerOpen}
             onOpenChange={(open) => {
               setPickerOpen(open);
+              setHighlightedKey(null);
               if (!open) setPickerQuery("");
             }}
           >
@@ -676,20 +745,31 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
               className="w-80 overflow-hidden"
             >
               <div className="flex flex-col p-2">
-                <div className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1.5">
+                {/* data-keybinding-capture: app shortcuts (Cmd+P file picker, ...) ignore keys typed here. */}
+                <div
+                  data-keybinding-capture=""
+                  className="flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-1.5"
+                >
                   <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                   <input
                     ref={searchInputRef}
                     type="search"
                     value={pickerQuery}
-                    onChange={(event) => setPickerQuery(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setPickerQuery(event.currentTarget.value);
+                      setHighlightedKey(null);
+                    }}
+                    onKeyDown={handlePickerKeyDown}
                     placeholder={gt`Search projects…`}
                     aria-label={gt`Search projects to open in tab`}
                     className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-hidden placeholder:text-muted-foreground"
                   />
                 </div>
 
-                <div className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto">
+                <div
+                  ref={pickerListRef}
+                  className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto"
+                >
                   {closedGroups.length > 0 ? (
                     <div className="flex flex-col gap-0.5">
                       <div className="flex items-center justify-between px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
@@ -707,7 +787,11 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                           key={group.projectKey}
                           type="button"
                           onClick={() => handleSelectTab(group.projectKey)}
-                          className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                          {...pickerRowProps(group.projectKey)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent",
+                            PICKER_ROW_HIGHLIGHT_CLASS,
+                          )}
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <ProjectFavicon
@@ -726,11 +810,35 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                     </div>
                   ) : null}
 
-                  {openPickerGroups.length > 0 ? (
+                  {showAllRow || openPickerGroups.length > 0 ? (
                     <div className="flex flex-col gap-0.5">
                       <div className="px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
                         {gt`Open tabs`}
                       </div>
+                      {showAllRow ? (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTab(ALL_WORKSPACE_TAB_ID)}
+                          {...pickerRowProps(ALL_WORKSPACE_TAB_ID)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                            isAllActive
+                              ? "bg-accent/70 font-medium text-foreground"
+                              : "text-foreground",
+                            PICKER_ROW_HIGHLIGHT_CLASS,
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                              <LayoutGridIcon className="size-3.5" aria-hidden />
+                            </span>
+                            <span className="truncate">{allLabel}</span>
+                          </span>
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            {isAllActive ? gt`Current` : gt`Switch`}
+                          </span>
+                        </button>
+                      ) : null}
                       {openPickerGroups.map((group) => {
                         const active = group.projectKey === activeTabId;
                         return (
@@ -738,11 +846,13 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                             key={group.projectKey}
                             type="button"
                             onClick={() => handleSelectTab(group.projectKey)}
+                            {...pickerRowProps(group.projectKey)}
                             className={cn(
                               "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-accent",
                               active
                                 ? "bg-accent/70 font-medium text-foreground"
                                 : "text-foreground",
+                              PICKER_ROW_HIGHLIGHT_CLASS,
                             )}
                           >
                             <span className="flex min-w-0 items-center gap-2">
@@ -775,7 +885,11 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                             key={group.projectKey}
                             type="button"
                             onClick={() => handleSelectTab(group.projectKey)}
-                            className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent"
+                            {...pickerRowProps(group.projectKey)}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent",
+                              PICKER_ROW_HIGHLIGHT_CLASS,
+                            )}
                           >
                             <span className="flex min-w-0 items-center gap-2">
                               <ProjectFavicon
@@ -798,6 +912,7 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                   ) : null}
 
                   {closedGroups.length === 0 &&
+                  !showAllRow &&
                   openPickerGroups.length === 0 &&
                   recentAndOtherGroups.length === 0 ? (
                     <div className="px-2 py-4 text-center text-xs text-muted-foreground">
@@ -819,6 +934,15 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
                     <FolderPlusIcon className="size-3.5 shrink-0" aria-hidden />
                     <span>{gt`Add project folder…`}</span>
                   </button>
+                  {/* Key symbols only, so there is nothing to translate. */}
+                  <div
+                    aria-hidden
+                    className="mt-1 flex items-center justify-center gap-3 text-3xs text-muted-foreground/70"
+                  >
+                    <span>↑ ↓</span>
+                    <span>{isMacPlatform(navigator.platform) ? "⌘N ⌘P" : "Ctrl+N Ctrl+P"}</span>
+                    <span>↵</span>
+                  </div>
                 </div>
               </div>
             </PopoverPopup>
@@ -829,7 +953,7 @@ export const WorkspaceTabBarContent = memo(function WorkspaceTabBarContent({
       {closedProjectKeys.length > 0 ? (
         <div className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
           <SharedTooltipTrigger
-            label={gt`Reopen last closed tab (⌘⇧T)`}
+            label={gt`Reopen last closed tab`}
             render={
               <button
                 type="button"

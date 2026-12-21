@@ -236,6 +236,217 @@ describe("WorkspaceTabBar", () => {
     await expectActiveTab("repo:payments");
   });
 
+  describe("project picker keyboard", () => {
+    const modKey = /mac|iphone|ipad|ipod/i.test(navigator.platform) ? "Meta" : "Control";
+    const searchInput = () => document.querySelector<HTMLInputElement>('input[type="search"]');
+    const highlightedRow = () =>
+      document.querySelector('[data-picker-highlighted="true"]')?.textContent ?? "";
+    const renderBar = () =>
+      render(
+        <div style={{ "--workspace-tabs-height": "38px" } as CSSProperties}>
+          <textarea aria-label="composer" />
+          <WorkspaceTabBarContent
+            isMacosDesktop={false}
+            isWindowFullscreen={false}
+            projectGroups={mockGroups}
+            excludedEnvironmentIds={new Set()}
+            rawThreads={[]}
+            delegatedUnderParent={new Set()}
+            snapshotsReady
+          />
+        </div>,
+      );
+    const openPicker = async () => {
+      await userEvent.keyboard(`{${modKey}>}{KeyT}{/${modKey}}`);
+      await vi.waitFor(() => {
+        expect(searchInput()).not.toBeNull();
+        expect(document.activeElement).toBe(searchInput());
+      });
+    };
+
+    it("opens with Cmd+T even from the composer, moves with Cmd+N / Cmd+P, and Enter opens the row", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using screen = await renderBar();
+
+      screen.container.querySelector("textarea")?.focus();
+      expect(document.activeElement?.tagName).toBe("TEXTAREA");
+      await openPicker();
+
+      // Rows follow the order shown (All, then the projects); the first one starts highlighted.
+      expect(highlightedRow()).toContain("All");
+
+      // The app's own Cmd+N (new thread) must not see these keys.
+      // The dispatcher runs Cmd+N (chat.new) from a window bubble listener. The picker stops
+      // N / P at the input, so they must be seen while capturing but never reach the bubble.
+      const captured: string[] = [];
+      const bubbled: string[] = [];
+      const isNavKey = (event: KeyboardEvent) => event.code === "KeyN" || event.code === "KeyP";
+      const onCapture = (event: KeyboardEvent) => {
+        if (isNavKey(event)) captured.push(event.code);
+      };
+      const onBubble = (event: KeyboardEvent) => {
+        if (isNavKey(event)) bubbled.push(event.code);
+      };
+      window.addEventListener("keydown", onCapture, true);
+      window.addEventListener("keydown", onBubble);
+      try {
+        await userEvent.keyboard(`{${modKey}>}{KeyN}{/${modKey}}`);
+        await vi.waitFor(() => expect(highlightedRow()).toContain("payments-api"));
+        await userEvent.keyboard(`{${modKey}>}{KeyN}{/${modKey}}`);
+        await vi.waitFor(() => expect(highlightedRow()).toContain("t3code"));
+        await userEvent.keyboard(`{${modKey}>}{KeyN}{/${modKey}}`);
+        await vi.waitFor(() => expect(highlightedRow()).toContain("infra-net"));
+        // Wraps past the last row, back to All.
+        await userEvent.keyboard(`{${modKey}>}{KeyN}{/${modKey}}`);
+        await vi.waitFor(() => expect(highlightedRow()).toContain("All"));
+        await userEvent.keyboard(`{${modKey}>}{KeyP}{/${modKey}}`);
+        await vi.waitFor(() => expect(highlightedRow()).toContain("infra-net"));
+        // Ctrl+N / Ctrl+P and the arrow keys do the same.
+        await userEvent.keyboard("{Control>}{KeyP}{/Control}");
+        await vi.waitFor(() => expect(highlightedRow()).toContain("t3code"));
+        await userEvent.keyboard("{ArrowDown}");
+        await vi.waitFor(() => expect(highlightedRow()).toContain("infra-net"));
+        await userEvent.keyboard("{ArrowUp}");
+        await vi.waitFor(() => expect(highlightedRow()).toContain("t3code"));
+      } finally {
+        window.removeEventListener("keydown", onCapture, true);
+        window.removeEventListener("keydown", onBubble);
+      }
+      // Cmd+N x4, Cmd+P x1, Ctrl+P x1.
+      expect(captured).toHaveLength(6);
+      expect(bubbled).toEqual([]);
+
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => {
+        expect(searchInput()).toBeNull();
+        expect(useWorkspaceTabStore.getState().activeTabId).toBe("repo:t3code");
+      });
+      expect(useWorkspaceTabStore.getState().openProjectKeys).toEqual(["repo:t3code"]);
+    });
+
+    it("opens with Cmd+T from the terminal, ahead of the right panel's own Cmd+T", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using screen = await render(
+        <div style={{ "--workspace-tabs-height": "38px" } as CSSProperties}>
+          <div data-terminal-owner="drawer">
+            <textarea aria-label="terminal" />
+          </div>
+          <WorkspaceTabBarContent
+            isMacosDesktop={false}
+            isWindowFullscreen={false}
+            projectGroups={mockGroups}
+            excludedEnvironmentIds={new Set()}
+            rawThreads={[]}
+            delegatedUnderParent={new Set()}
+            snapshotsReady
+          />
+        </div>,
+      );
+      screen.container.querySelector<HTMLElement>("[data-terminal-owner] textarea")?.focus();
+      expect(document.activeElement?.closest("[data-terminal-owner]")).not.toBeNull();
+
+      // The open right panel listens for the same chord on document (capture), after window.
+      const panelSaw: string[] = [];
+      const onPanelKey = (event: KeyboardEvent) => {
+        if (event.code === "KeyT") panelSaw.push(event.code);
+      };
+      document.addEventListener("keydown", onPanelKey, true);
+      try {
+        await openPicker();
+      } finally {
+        document.removeEventListener("keydown", onPanelKey, true);
+      }
+      expect(panelSaw).toEqual([]);
+    });
+
+    it("keeps its keys out of the app's shortcut dispatcher", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using _screen = await renderBar();
+      await openPicker();
+      // The dispatcher skips keys typed inside [data-keybinding-capture]; that is what stops
+      // Cmd+P (file picker) from firing while the picker is open.
+      expect(searchInput()?.closest("[data-keybinding-capture]")).not.toBeNull();
+    });
+
+    it("resets the highlight to the first match when the query changes", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using _screen = await renderBar();
+      await openPicker();
+
+      await userEvent.keyboard(`{${modKey}>}{KeyN}{/${modKey}}`);
+      await vi.waitFor(() => expect(highlightedRow()).toContain("payments-api"));
+
+      await userEvent.keyboard("infra");
+      await vi.waitFor(() => expect(highlightedRow()).toContain("infra-net"));
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => {
+        expect(searchInput()).toBeNull();
+        expect(useWorkspaceTabStore.getState().activeTabId).toBe("repo:infra");
+      });
+    });
+
+    it("lists All as a row, so the keyboard can switch back to it", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      useWorkspaceTabStore.getState().openProjectTab("repo:t3code");
+      await using _screen = await renderBar();
+      expect(useWorkspaceTabStore.getState().activeTabId).toBe("repo:t3code");
+      await openPicker();
+
+      // All sits first in Open tabs, ahead of the project tabs.
+      const rows = () =>
+        [...document.querySelectorAll("[data-picker-highlighted]")].map((row) => row.textContent);
+      expect(rows()[0]).toContain("All");
+      expect(rows()[1]).toContain("t3code");
+
+      await userEvent.keyboard("{ArrowDown}");
+      await vi.waitFor(() => expect(highlightedRow()).toContain("t3code"));
+      await userEvent.keyboard("{ArrowUp}");
+      await vi.waitFor(() => expect(highlightedRow()).toContain("All"));
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => {
+        expect(searchInput()).toBeNull();
+        expect(useWorkspaceTabStore.getState().activeTabId).toBe(ALL_WORKSPACE_TAB_ID);
+      });
+    });
+
+    it("finds All by typing it, and hides it when the query matches nothing of it", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using _screen = await renderBar();
+      await openPicker();
+      const rows = () =>
+        [...document.querySelectorAll("[data-picker-highlighted]")].map((row) => row.textContent);
+
+      await userEvent.keyboard("all");
+      await vi.waitFor(() => expect(rows()).toHaveLength(1));
+      expect(rows()[0]).toContain("All");
+
+      await userEvent.keyboard("{Backspace}{Backspace}{Backspace}infra");
+      await vi.waitFor(() => expect(rows()).toHaveLength(1));
+      expect(rows()[0]).toContain("infra-net");
+    });
+
+    it("does nothing on Enter when no project matches, and closes again with Cmd+T", async () => {
+      using _reset = resetTabState();
+      await page.viewport(1280, 800);
+      await using _screen = await renderBar();
+      await openPicker();
+
+      await userEvent.keyboard("zzz-no-such-project");
+      await userEvent.keyboard("{Enter}");
+      expect(searchInput()).not.toBeNull();
+      expect(useWorkspaceTabStore.getState().openProjectKeys).toEqual([]);
+
+      await userEvent.keyboard(`{${modKey}>}{KeyT}{/${modKey}}`);
+      await vi.waitFor(() => expect(searchInput()).toBeNull());
+    });
+  });
+
   it("reorders tabs by dragging one tab onto another and onto All", async () => {
     using _reset = resetTabState();
     await page.viewport(1280, 800);
