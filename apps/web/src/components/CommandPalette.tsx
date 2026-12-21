@@ -532,6 +532,8 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  // Set when the highlight is cleared so the next row hover can re-highlight it.
+  const [highlightCleared, setHighlightCleared] = useState(false);
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
@@ -1204,6 +1206,7 @@ function OpenCommandPaletteDialog(props: {
     setPendingBrowseItemValue(null);
     dispatchSearch({ type: "push", view });
     setHighlightedItemValue(null);
+    setHighlightCleared(true);
   });
 
   const popView = useStableCallback((): void => {
@@ -1221,12 +1224,14 @@ function OpenCommandPaletteDialog(props: {
     }
     dispatchSearch({ type: "back" });
     setHighlightedItemValue(null);
+    setHighlightCleared(true);
   });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
     setPendingBrowseItemValue(null);
     setHighlightedItemValue(null);
+    setHighlightCleared(true);
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
       cloneLookupGeneration.current += 1;
       setIsRemoteProjectLookingUp(false);
@@ -2719,6 +2724,7 @@ function OpenCommandPaletteDialog(props: {
           remoteUrl,
         });
         setHighlightedItemValue(null);
+        setHighlightCleared(true);
         setQuery(destinationPath);
         setBrowseGeneration((generation) => generation + 1);
         return;
@@ -2763,6 +2769,7 @@ function OpenCommandPaletteDialog(props: {
         remoteUrl,
       });
       setHighlightedItemValue(null);
+      setHighlightCleared(true);
       setQuery(destinationPath);
       setBrowseGeneration((generation) => generation + 1);
       return;
@@ -2895,6 +2902,7 @@ function OpenCommandPaletteDialog(props: {
       () => prefetchBrowsePath(getBrowseDirectoryPath(nextQuery)),
       () => {
         setHighlightedItemValue(null);
+        setHighlightCleared(true);
         setQuery(nextQuery);
         setBrowseGeneration((generation) => generation + 1);
       },
@@ -2913,6 +2921,7 @@ function OpenCommandPaletteDialog(props: {
       () => prefetchBrowsePath(parentPath),
       () => {
         setHighlightedItemValue(null);
+        setHighlightCleared(true);
         setQuery(nextQuery);
         setBrowseGeneration((generation) => generation + 1);
       },
@@ -3348,6 +3357,7 @@ function OpenCommandPaletteDialog(props: {
       } else if (completion && !pinnedCloneDirectoryName) {
         claimTab();
         setHighlightedItemValue(null);
+        setHighlightCleared(true);
         setQuery(`${browsePath.directoryPath}${completion.name}`);
       } else if (isBrowsePending) {
         // Nothing to complete yet; keep Tab so a fast typist is not thrown out while entries load.
@@ -3755,8 +3765,8 @@ function OpenCommandPaletteDialog(props: {
           keybindings={keybindings}
           onExecuteItem={executeItem}
           onHoverItem={(value) => {
-            if (!highlightClearedRef.current) return;
-            highlightClearedRef.current = false;
+            if (!highlightCleared) return;
+            setHighlightCleared(false);
             setHighlightedItemValue(value);
             if (threadSearchQuery.length > 0) setInteractedSearchQuery(threadSearchQuery);
           }}
